@@ -1,5 +1,7 @@
 # Magpie Swarm (`magpie-swarm`)
 
+**English** | [简体中文](./README.zh-CN.md)
+
 An Antigravity plugin that enables Antigravity (both standalone and alongside native `/swarm`) to discover local [Magpie](https://usemagpie.ai) gateway models/quotas and run one-shot subagents or parallel multi-model swarm workers on any local Magpie gateway model.
 
 ## Installation
