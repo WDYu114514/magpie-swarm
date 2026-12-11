@@ -12,6 +12,11 @@
     quotas: [],
     presets: { default_model: '', default_reasoning_effort: '', roles: {} },
     swarms: [],
+    knownSwarmIds: new Set(),
+    lastSwarmOptionsKey: '',
+    lastBoardRenderKey: '',
+    lastMembersRenderKey: '',
+    pollBusy: false,
     selectedSwarmId: '',
     snapshot: null,
     rawFiles: { members: '', board: '', view: '' },
@@ -289,6 +294,23 @@
   }
 
   function renderSwarmSelector() {
+    if (!state.selectedSwarmId && state.swarms.length > 0) {
+      state.selectedSwarmId = state.swarms[0].swarm_id;
+    } else if (state.selectedSwarmId && state.swarms.length > 0 && !state.swarms.some((s) => s.swarm_id === state.selectedSwarmId)) {
+      state.selectedSwarmId = state.swarms[0].swarm_id;
+    } else if (state.swarms.length === 0) {
+      state.selectedSwarmId = '';
+    }
+
+    const optionsKey = `${state.selectedSwarmId}|${state.swarms.map((s) => `${s.swarm_id}:${s.title}:${s.member_count}:${s.working_count}`).join(',')}`;
+    if (document.activeElement === els.swarmSelect && state.lastSwarmOptionsKey !== '') {
+      return;
+    }
+    if (optionsKey === state.lastSwarmOptionsKey && els.swarmSelect.options.length > 0) {
+      return;
+    }
+    state.lastSwarmOptionsKey = optionsKey;
+
     els.swarmSelect.innerHTML = '';
     if (state.swarms.length === 0) {
       const opt = document.createElement('option');
@@ -304,9 +326,6 @@
       const w = s.working_count > 0 ? ` · ${s.working_count} 运行中` : '';
       opt.textContent = `${s.title} (${s.member_count}${w})`;
       els.swarmSelect.appendChild(opt);
-    }
-    if (!state.selectedSwarmId || !state.swarms.some((s) => s.swarm_id === state.selectedSwarmId)) {
-      state.selectedSwarmId = state.swarms[0].swarm_id;
     }
     els.swarmSelect.value = state.selectedSwarmId;
   }
@@ -325,7 +344,7 @@
     state.highlightSeq = seq;
     state.activeChannel = '';
     switchTab('feed');
-    renderBoard();
+    renderBoard({ force: true });
     const target = els.boardFeed.querySelector(`[data-seq="${seq}"]`);
     if (target) {
       target.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -433,6 +452,17 @@
       ack.textContent = `Feedback ack (#${viewJson.feedback_ack.through_seq || '?'}): ${viewJson.feedback_ack.text}`;
       els.ovGoal.appendChild(ack);
     }
+    if (viewJson.now && typeof viewJson.now === 'object' && Object.keys(viewJson.now).length > 0) {
+      const nowChips = document.createElement('div');
+      nowChips.className = 'chips';
+      for (const [mName, mStatus] of Object.entries(viewJson.now)) {
+        const chip = document.createElement('span');
+        chip.className = 'chip';
+        chip.textContent = `${mName}: ${String(mStatus || '')}`;
+        nowChips.appendChild(chip);
+      }
+      els.ovGoal.appendChild(nowChips);
+    }
 
     // Threads
     for (const th of Array.isArray(viewJson.threads) ? viewJson.threads : []) {
@@ -447,6 +477,26 @@
       card.append(thTitle, thNow);
       els.ovThreads.appendChild(card);
     }
+
+    const appendRefsBar = (card, refsList) => {
+      if (!Array.isArray(refsList) || refsList.length === 0) return;
+      const refs = document.createElement('div');
+      refs.className = 'action-bar';
+      for (const r of refsList) {
+        if (typeof r === 'number' || (typeof r === 'string' && /^\d+$/.test(r))) {
+          appendSeqPill(refs, Number(r));
+        } else if (r && typeof r === 'object') {
+          if (r.seq) appendSeqPill(refs, r.seq);
+          else if (r.member) {
+            const s = document.createElement('span');
+            s.className = 'badge badge-muted';
+            s.textContent = `@${r.member}`;
+            refs.appendChild(s);
+          }
+        }
+      }
+      if (refs.childElementCount > 0) card.appendChild(refs);
+    };
 
     // Attention
     for (const att of attItems) {
@@ -465,20 +515,15 @@
       why.className = 'card-sub';
       why.textContent = att.short?.line || att.why || '';
       card.append(head, why);
-      if (Array.isArray(att.refs) && att.refs.length > 0) {
-        const refs = document.createElement('div');
-        refs.className = 'action-bar';
-        for (const r of att.refs) {
-          if (r.seq) appendSeqPill(refs, r.seq);
-          else if (r.member) {
-            const s = document.createElement('span');
-            s.className = 'badge badge-muted';
-            s.textContent = `@${r.member}`;
-            refs.appendChild(s);
-          }
+      if (Array.isArray(att.actions) && att.actions.length > 0) {
+        for (const act of att.actions) {
+          const actRow = document.createElement('div');
+          actRow.className = 'hint';
+          actRow.textContent = `建议: ${typeof act === 'string' ? act : act?.text || act?.label || JSON.stringify(act)}`;
+          card.appendChild(actRow);
         }
-        card.appendChild(refs);
       }
+      appendRefsBar(card, att.refs);
       els.ovAttention.appendChild(card);
     }
 
@@ -492,7 +537,14 @@
       t.className = 'card-title';
       t.textContent = ws.short?.title || ws.title || ws.id;
       const b = document.createElement('span');
-      b.className = ws.state === 'done' ? 'badge badge-ok' : ws.state === 'failed' ? 'badge badge-err' : 'badge badge-muted';
+      b.className =
+        ws.state === 'done'
+          ? 'badge badge-ok'
+          : ws.state === 'failed'
+            ? 'badge badge-err'
+            : ws.state === 'blocked'
+              ? 'badge badge-warn'
+              : 'badge badge-muted';
       b.textContent = ws.state || 'active';
       head.append(t, b);
       card.appendChild(head);
@@ -509,17 +561,11 @@
 
       const note = document.createElement('div');
       note.className = 'card-sub';
-      const owners = Array.isArray(ws.owners) && ws.owners.length ? `[${ws.owners.join(', ')}] ` : '';
+      const ownerList = Array.isArray(ws.owners) ? ws.owners : ws.owners ? [String(ws.owners)] : [];
+      const owners = ownerList.length ? `[${ownerList.join(', ')}] ` : '';
       note.textContent = `${owners}${ws.short?.line || ws.note || ''}`;
       card.appendChild(note);
-      if (Array.isArray(ws.refs) && ws.refs.some((r) => r.seq)) {
-        const refs = document.createElement('div');
-        refs.className = 'action-bar';
-        for (const r of ws.refs) {
-          if (r.seq) appendSeqPill(refs, r.seq);
-        }
-        card.appendChild(refs);
-      }
+      appendRefsBar(card, ws.refs);
       els.ovWorkstreams.appendChild(card);
     }
 
@@ -592,7 +638,7 @@
     allBtn.onclick = () => {
       state.activeChannel = '';
       renderChannelControls();
-      renderBoard();
+      renderBoard({ force: true });
     };
     els.channelTabs.appendChild(allBtn);
 
@@ -605,7 +651,7 @@
       btn.onclick = () => {
         state.activeChannel = ch;
         renderChannelControls();
-        renderBoard();
+        renderBoard({ force: true });
       };
       els.channelTabs.appendChild(btn);
     }
@@ -663,7 +709,7 @@
         if (state.hiddenSenders.has(m.name)) state.hiddenSenders.delete(m.name);
         else state.hiddenSenders.add(m.name);
         renderFilterControls();
-        renderBoard();
+        renderBoard({ force: true });
       };
       els.fMemberChips.appendChild(chip);
     }
@@ -671,7 +717,7 @@
     els.fMention.value = prevM;
   }
 
-  function renderBoard() {
+  function renderBoard({ force = false } = {}) {
     const posts = state.snapshot?.board?.posts || [];
     if (posts.length > 0) {
       els.tabCountFeed.textContent = String(posts.length);
@@ -683,6 +729,13 @@
     const q = els.fSearch.value.trim().toLowerCase();
     const agentFilter = els.fAgent.value;
     const mentionFilter = els.fMention.value;
+    const lastSeq = posts.length > 0 ? posts[posts.length - 1].seq : 0;
+    const hiddenKey = Array.from(state.hiddenSenders).sort().join(',');
+    const boardKey = `${state.selectedSwarmId}|${posts.length}|${lastSeq}|${state.activeChannel}|${q}|${agentFilter}|${mentionFilter}|${state.highlightSeq}|${hiddenKey}`;
+    if (!force && boardKey === state.lastBoardRenderKey) {
+      return;
+    }
+    state.lastBoardRenderKey = boardKey;
 
     const filtered = posts.filter((p) => {
       if (state.hiddenSenders.has(p.agent)) return false;
@@ -794,10 +847,8 @@
     }
   }
 
-  function renderMembers() {
-    els.workersList.innerHTML = '';
+  function renderMembers({ force = false } = {}) {
     const members = state.snapshot?.status?.members || [];
-    const killedMembers = members.filter((m) => m.killed);
     const liveMembers = members.filter((m) => !m.killed);
 
     if (liveMembers.length > 0) {
@@ -806,6 +857,13 @@
     } else {
       els.tabCountMembers.classList.add('hidden');
     }
+
+    if (!force && els.workersList.contains(document.activeElement)) {
+      return;
+    }
+
+    els.workersList.innerHTML = '';
+    const killedMembers = members.filter((m) => m.killed);
 
     if (killedMembers.length > 0) {
       els.showKilledWrap.classList.remove('hidden');
@@ -1247,15 +1305,46 @@
     els.rawContent.textContent = content || '(空)';
   }
 
-  async function refreshCurrentSwarm() {
+  async function syncSwarmsList({ autoSwitchNew = true } = {}) {
+    const listRes = await apiJson('/api/swarms');
+    const nextSwarms = Array.isArray(listRes.swarms) ? listRes.swarms : [];
+    const brandNew = nextSwarms.filter((s) => !state.knownSwarmIds.has(s.swarm_id));
+
+    state.swarms = nextSwarms;
+    for (const s of nextSwarms) {
+      state.knownSwarmIds.add(s.swarm_id);
+    }
+
+    let changed = false;
+    if (!state.selectedSwarmId && nextSwarms.length > 0) {
+      state.selectedSwarmId = nextSwarms[0].swarm_id;
+      state.activeChannel = '';
+      changed = true;
+    } else if (autoSwitchNew && brandNew.length > 0) {
+      state.selectedSwarmId = brandNew[0].swarm_id;
+      state.activeChannel = '';
+      changed = true;
+      showToast(`已发现新蜂群: ${brandNew[0].title}`);
+    } else if (state.selectedSwarmId && !nextSwarms.some((s) => s.swarm_id === state.selectedSwarmId)) {
+      state.selectedSwarmId = nextSwarms[0]?.swarm_id || '';
+      state.activeChannel = '';
+      changed = true;
+    }
+
+    renderSwarmSelector();
+    return { changed, selectedSwarmId: state.selectedSwarmId };
+  }
+
+  async function refreshCurrentSwarm({ fromPoll = false, force = false } = {}) {
+    const forceRender = force || !fromPoll;
     if (!state.selectedSwarmId) {
       state.snapshot = null;
       renderHeader();
       renderOverview();
       renderChannelControls();
       renderFilterControls();
-      renderBoard();
-      renderMembers();
+      renderBoard({ force: forceRender });
+      renderMembers({ force: forceRender });
       renderGraph();
       return;
     }
@@ -1265,8 +1354,8 @@
       renderOverview();
       renderChannelControls();
       renderFilterControls();
-      renderBoard();
-      renderMembers();
+      renderBoard({ force: forceRender });
+      renderMembers({ force: forceRender });
       renderGraph();
       if (state.activeTab === 'raw') {
         const rawRes = await apiJson(`/api/swarm/raw?swarm_id=${encodeURIComponent(state.selectedSwarmId)}`);
@@ -1274,7 +1363,7 @@
         renderRaw();
       }
     } catch (err) {
-      showToast(`刷新蜂群失败: ${err.message}`);
+      if (!fromPoll) showToast(`刷新蜂群失败: ${err.message}`);
     }
   }
 
@@ -1288,6 +1377,10 @@
       state.quotas = Array.isArray(data.quotas) ? data.quotas : [];
       state.presets = data.presets || { default_model: '', default_reasoning_effort: '', roles: {} };
       state.swarms = Array.isArray(data.swarms) ? data.swarms : [];
+      state.knownSwarmIds = new Set(state.swarms.map((s) => s.swarm_id));
+      state.lastSwarmOptionsKey = '';
+      state.lastBoardRenderKey = '';
+      state.lastMembersRenderKey = '';
 
       renderHeader();
       renderSwarmSelector();
@@ -1295,7 +1388,7 @@
       renderRoleChips();
       populateModelSelect(els.addWorkerModel, els.addWorkerModel.value || state.presets.default_model, { allowEmpty: true });
       populateEffortSelect(els.addWorkerEffort, els.addWorkerModel.value || state.presets.default_model, els.addWorkerEffort.value);
-      await refreshCurrentSwarm();
+      await refreshCurrentSwarm({ force: true });
     } catch (err) {
       els.gwBadge.textContent = '加载失败';
       els.gwBadge.className = 'badge badge-err';
@@ -1353,9 +1446,10 @@
       els.newSwarmTitle.value = '';
       const listRes = await apiJson('/api/swarms');
       state.swarms = listRes.swarms || [];
+      for (const s of state.swarms) state.knownSwarmIds.add(s.swarm_id);
       state.selectedSwarmId = created.swarm_id;
       renderSwarmSelector();
-      await refreshCurrentSwarm();
+      await refreshCurrentSwarm({ force: true });
       showToast(`已创建蜂群 ${created.title}`);
     } catch (err) {
       showToast(`创建失败: ${err.message}`);
@@ -1397,10 +1491,10 @@
     const open = els.filters.classList.toggle('hidden');
     els.fToggle.setAttribute('aria-expanded', open ? 'false' : 'true');
   });
-  els.fSearch.addEventListener('input', () => renderBoard());
-  els.fAgent.addEventListener('change', () => renderBoard());
-  els.fMention.addEventListener('change', () => renderBoard());
-  els.fAutoscroll.addEventListener('change', () => renderBoard());
+  els.fSearch.addEventListener('input', () => renderBoard({ force: true }));
+  els.fAgent.addEventListener('change', () => renderBoard({ force: true }));
+  els.fMention.addEventListener('change', () => renderBoard({ force: true }));
+  els.fAutoscroll.addEventListener('change', () => renderBoard({ force: true }));
   els.boardFeed.addEventListener('scroll', () => {
     const nearBottom = els.boardFeed.scrollHeight - els.boardFeed.scrollTop - els.boardFeed.clientHeight < 40;
     els.btnJumpLatest.classList.toggle('hidden', nearBottom);
@@ -1474,7 +1568,7 @@
   els.btnCancelAddMember.addEventListener('click', () => els.addMemberDrawer.classList.add('hidden'));
   els.mShowKilled.addEventListener('change', () => {
     state.showKilled = els.mShowKilled.checked;
-    renderMembers();
+    renderMembers({ force: true });
   });
   els.addWorkerModel.addEventListener('change', () => {
     populateEffortSelect(els.addWorkerEffort, els.addWorkerModel.value || state.presets.default_model, els.addWorkerEffort.value);
@@ -1696,15 +1790,35 @@
     });
   }
 
+  async function runPollTick() {
+    if (document.hidden || state.pollBusy) return;
+    state.pollBusy = true;
+    try {
+      const { changed } = await syncSwarmsList({ autoSwitchNew: true });
+      if (
+        state.selectedSwarmId &&
+        (changed || ['overview', 'feed', 'members', 'graph', 'raw'].includes(state.activeTab))
+      ) {
+        await refreshCurrentSwarm({ fromPoll: true, force: changed });
+      }
+    } catch {
+      // Transient polling errors are ignored and retried next tick
+    } finally {
+      state.pollBusy = false;
+    }
+  }
+
   function startPolling() {
     clearInterval(state.pollTimer);
-    state.pollTimer = setInterval(async () => {
-      if (document.hidden) return;
-      if (state.selectedSwarmId && (state.activeTab === 'overview' || state.activeTab === 'feed' || state.activeTab === 'members' || state.activeTab === 'graph')) {
-        await refreshCurrentSwarm();
-      }
-    }, 2500);
+    state.pollTimer = setInterval(runPollTick, 2500);
   }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) runPollTick();
+  });
+  window.addEventListener('focus', () => {
+    runPollTick();
+  });
 
   loadBootstrap().then(startPolling);
 })();

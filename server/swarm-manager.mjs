@@ -143,11 +143,30 @@ export class SwarmManager extends EventEmitter {
     return false;
   }
 
-  _statMtime(filePath) {
+  _statStamp(filePath) {
     try {
-      return fs.statSync(filePath).mtimeMs;
+      const stat = fs.statSync(filePath);
+      return `${stat.mtimeMs}:${stat.size}`;
     } catch {
-      return 0;
+      return '';
+    }
+  }
+
+  _writeFileAtomic(filePath, content) {
+    const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpPath, content, 'utf8');
+    try {
+      fs.renameSync(tmpPath, filePath);
+    } catch {
+      try {
+        fs.writeFileSync(filePath, content, 'utf8');
+      } finally {
+        try {
+          fs.unlinkSync(tmpPath);
+        } catch {
+          // ignore cleanup failure
+        }
+      }
     }
   }
 
@@ -156,7 +175,11 @@ export class SwarmManager extends EventEmitter {
     if (fs.existsSync(boardPath)) {
       const lines = fs.readFileSync(boardPath, 'utf8').split(/\r?\n/).filter(Boolean);
       for (const line of lines) {
-        board.push(JSON.parse(line));
+        try {
+          board.push(JSON.parse(line));
+        } catch {
+          // Ignore partial or malformed trailing line from concurrent append
+        }
       }
     }
     return board;
@@ -169,22 +192,26 @@ export class SwarmManager extends EventEmitter {
     if (this.swarms.has(swarmId)) {
       const cached = this.swarms.get(swarmId);
       if (!this._hasActiveTurnsForSwarm(swarmId)) {
-        const membersMtimeMs = this._statMtime(membersPath);
-        const boardMtimeMs = this._statMtime(boardPath);
-        if (membersMtimeMs && membersMtimeMs !== cached.membersMtimeMs) {
-          const meta = JSON.parse(fs.readFileSync(membersPath, 'utf8'));
-          cached.title = meta.title || cached.title;
-          cached.cwd = meta.cwd || cached.cwd;
-          cached.created_at = meta.created_at || cached.created_at;
-          cached.max_board_posts = meta.max_board_posts || DEFAULT_MAX_BOARD_POSTS;
-          cached.channels = Array.isArray(meta.channels) ? meta.channels : channelRegistry(cached.board);
-          cached.members = meta.members || {};
-          cached.membersMtimeMs = membersMtimeMs;
+        const membersStamp = this._statStamp(membersPath);
+        const boardStamp = this._statStamp(boardPath);
+        if (membersStamp && membersStamp !== cached.membersStamp) {
+          try {
+            const meta = JSON.parse(fs.readFileSync(membersPath, 'utf8'));
+            cached.title = meta.title || cached.title;
+            cached.cwd = meta.cwd || cached.cwd;
+            cached.created_at = meta.created_at || cached.created_at;
+            cached.max_board_posts = meta.max_board_posts || DEFAULT_MAX_BOARD_POSTS;
+            cached.channels = Array.isArray(meta.channels) ? meta.channels : channelRegistry(cached.board);
+            cached.members = meta.members || {};
+            cached.membersStamp = membersStamp;
+          } catch {
+            // Keep existing cached snapshot on transient concurrent write
+          }
         }
-        if (boardMtimeMs && boardMtimeMs !== cached.boardMtimeMs) {
+        if (boardStamp && boardStamp !== cached.boardStamp) {
           cached.board = this._readBoardFromDisk(boardPath);
           cached.channels = channelRegistry(cached.board);
-          cached.boardMtimeMs = boardMtimeMs;
+          cached.boardStamp = boardStamp;
         }
       }
       return cached;
@@ -204,8 +231,8 @@ export class SwarmManager extends EventEmitter {
       channels: Array.isArray(meta.channels) ? meta.channels : channelRegistry(board),
       members: meta.members || {},
       board,
-      membersMtimeMs: this._statMtime(membersPath),
-      boardMtimeMs: this._statMtime(boardPath),
+      membersStamp: this._statStamp(membersPath),
+      boardStamp: this._statStamp(boardPath),
     };
     this.swarms.set(swarmId, swarm);
     return swarm;
@@ -224,8 +251,8 @@ export class SwarmManager extends EventEmitter {
       members: swarm.members,
     };
     const file = this._membersFile(swarm.id);
-    fs.writeFileSync(file, JSON.stringify(payload, null, 2), 'utf8');
-    swarm.membersMtimeMs = this._statMtime(file);
+    this._writeFileAtomic(file, JSON.stringify(payload, null, 2));
+    swarm.membersStamp = this._statStamp(file);
   }
 
   _loadWorkerMessages(swarmId, workerName) {
@@ -369,8 +396,8 @@ export class SwarmManager extends EventEmitter {
         },
       },
       board: [],
-      membersMtimeMs: 0,
-      boardMtimeMs: this._statMtime(this._boardFile(id)),
+      membersStamp: '',
+      boardStamp: this._statStamp(this._boardFile(id)),
     };
     this.swarms.set(id, swarm);
     this._saveMembers(swarm);
@@ -531,7 +558,7 @@ export class SwarmManager extends EventEmitter {
     swarm.board.push(entry);
     const boardFile = this._boardFile(swarm.id);
     fs.appendFileSync(boardFile, JSON.stringify(entry) + '\n', 'utf8');
-    swarm.boardMtimeMs = this._statMtime(boardFile);
+    swarm.boardStamp = this._statStamp(boardFile);
     this.emit(`swarm:${swarm.id}`, { type: 'post', post: entry });
     return entry;
   }
@@ -721,17 +748,13 @@ export class SwarmManager extends EventEmitter {
         throw new Error(`view.json exceeds ${VIEW_MAX_BYTES} byte limit`);
       }
       const viewPath = this._viewFile(swarm.id);
-      const tmpPath = `${viewPath}.tmp`;
-      fs.writeFileSync(tmpPath, serialized, 'utf8');
-      fs.renameSync(tmpPath, viewPath);
+      this._writeFileAtomic(viewPath, serialized);
       result.view_bytes = Buffer.byteLength(serialized, 'utf8');
       this.emit(`swarm:${swarm.id}`, { type: 'overview', as_of_seq: view_json?.as_of_seq || null });
     }
     if (prefs_md !== undefined) {
       const prefsPath = this._prefsFile(swarm.id);
-      const tmpPath = `${prefsPath}.tmp`;
-      fs.writeFileSync(tmpPath, String(prefs_md), 'utf8');
-      fs.renameSync(tmpPath, prefsPath);
+      this._writeFileAtomic(prefsPath, String(prefs_md));
       result.prefs_saved = true;
     }
     return result;

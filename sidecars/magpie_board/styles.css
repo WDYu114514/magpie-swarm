@@ -57,10 +57,10 @@ code {
   z-index: 10;
   background: var(--ms-bg);
   border-bottom: 1px solid var(--ms-border);
-  padding: 10px 14px 0;
+  padding: 8px 12px 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .header-top {
@@ -98,7 +98,10 @@ code {
   display: flex;
   gap: 2px;
   overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
+.tabs::-webkit-scrollbar { display: none; }
 
 .tab {
   appearance: none;
@@ -106,14 +109,14 @@ code {
   background: transparent;
   color: var(--ms-fg-muted);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
-  padding: 7px 9px;
+  padding: 6px 6px;
   border-bottom: 2px solid transparent;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 3px;
   white-space: nowrap;
 }
 
@@ -124,8 +127,8 @@ code {
 }
 
 .tab-pill {
-  font-size: 10.5px;
-  padding: 0 5px;
+  font-size: 10px;
+  padding: 0 4px;
   border-radius: 999px;
   background: var(--ms-secondary);
   color: var(--ms-fg-2);
@@ -192,7 +195,7 @@ code {
   font-size: 12px;
 }
 
-.select-compact { width: auto; max-width: 190px; padding: 4px 6px; }
+.select-compact { width: auto; max-width: 175px; min-width: 96px; padding: 4px 6px; overflow: hidden; text-overflow: ellipsis; }
 .textarea { resize: vertical; }
 
 .input:focus, .select:focus, .textarea:focus, .btn:focus-visible {

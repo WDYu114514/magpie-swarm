@@ -936,3 +936,56 @@ test('sidecar.json is valid and magpie_board main.mjs boots via sidecar_sdk', as
     fs.rmSync(stateDir, { recursive: true, force: true });
   }
 });
+
+test('Cross-process swarm discovery, truncated board.jsonl resilience, and sidecar polling assets', async () => {
+  const ws = makeTempDir('magpie-xproc-ws-');
+  const stateDir = makeTempDir('magpie-xproc-state-');
+  const gateway = await createMockGateway(async () => ({ status: 404, body: {} }));
+
+  try {
+    const client = new MagpieClient({ baseUrl: gateway.url });
+    const sidecarMgr = new SwarmManager({ client, stateDir });
+    const mcpMgr = new SwarmManager({ client, stateDir });
+
+    // Before MCP creates anything, sidecar sees 0 swarms
+    assert.equal(sidecarMgr.listSwarms().length, 0);
+
+    // MCP creates a swarm and updates title + posts in the same tick
+    const created = mcpMgr.createSwarm({ swarm_id: 'xproc-1', title: 'Initial Title', cwd: ws });
+    mcpMgr.setTitle({ swarm_id: created.swarm_id, title: 'Updated Live Title' });
+    mcpMgr.postMessage({ swarm_id: created.swarm_id, text: 'hello from mcp', from: 'coordinator' });
+
+    // Sidecar discovers it immediately and sees latest title and post
+    const list1 = sidecarMgr.listSwarms();
+    assert.equal(list1.length, 1);
+    assert.equal(list1[0].swarm_id, 'xproc-1');
+    assert.equal(list1[0].title, 'Updated Live Title');
+    assert.equal(list1[0].head, 1);
+
+    // Append more messages from MCP and confirm Sidecar cached instance reloads
+    mcpMgr.postMessage({ swarm_id: 'xproc-1', text: 'second post', from: 'coordinator' });
+    const snap1 = sidecarMgr.getSnapshot('xproc-1', { since: 0 });
+    assert.equal(snap1.board.posts.length, 2);
+
+    // Simulate a half-flushed trailing line in board.jsonl -> swarm stays readable & discoverable
+    const boardPath = path.join(stateDir, 'xproc-1', 'board.jsonl');
+    fs.appendFileSync(boardPath, '{"seq":3,"agent":"coordinator","text":"partial', 'utf8');
+    const list2 = sidecarMgr.listSwarms();
+    assert.equal(list2.length, 1);
+    assert.equal(sidecarMgr.getSnapshot('xproc-1', { since: 0 }).board.posts.length, 2);
+
+    // Static checks on sidecar polling & scrollbar suppression
+    const appJs = fs.readFileSync(path.join(PLUGIN_ROOT, 'sidecars', 'magpie_board', 'app.js'), 'utf8');
+    assert.match(appJs, /syncSwarmsList/);
+    assert.match(appJs, /setInterval\(runPollTick,\s*2500\)/);
+    const stylesCss = fs.readFileSync(path.join(PLUGIN_ROOT, 'sidecars', 'magpie_board', 'styles.css'), 'utf8');
+    assert.match(stylesCss, /\.tabs::-webkit-scrollbar\s*\{\s*display:\s*none;\s*\}/);
+
+    sidecarMgr.shutdown();
+    mcpMgr.shutdown();
+  } finally {
+    await gateway.close();
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
