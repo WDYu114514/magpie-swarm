@@ -1,0 +1,290 @@
+import { MagpieClient } from './magpie-client.mjs';
+import { McpStdioServer } from './protocol.mjs';
+import { SwarmManager } from './swarm-manager.mjs';
+
+const client = new MagpieClient();
+const manager = new SwarmManager({ client });
+
+const server = new McpStdioServer({
+  name: 'magpie-swarm',
+  version: '1.0.0',
+  instructions:
+    'Use magpie_models to inspect local Magpie gateway models and quotas, magpie_subagent_run for one-shot Magpie subagents, and magpie_swarm_* tools to orchestrate parallel Magpie swarm workers.',
+});
+
+server.registerTool(
+  {
+    name: 'magpie_models',
+    description:
+      'List available models (and optionally remaining provider quotas) from the local Magpie gateway.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: {
+          type: 'string',
+          description: 'Optional model kind filter passed to /v1/models (e.g. "all", "image"). Omit for chat models.',
+        },
+        provider: {
+          type: 'string',
+          description: 'Optional provider prefix or owned_by filter (e.g. "auto", "qwen", "codex", "deepseek").',
+        },
+        include_quotas: {
+          type: 'boolean',
+          description: 'Include provider quota summary from /v1/magpie/quotas (default true).',
+        },
+        kept_quotas: {
+          type: 'boolean',
+          description: 'Pass ?kept=1 to /v1/magpie/quotas for instant cached readings (default true).',
+        },
+      },
+    },
+  },
+  async (args) => {
+    const includeQuotas = args.include_quotas !== false;
+    const keptQuotas = args.kept_quotas !== false;
+    const providerFilter = args.provider ? String(args.provider).trim().toLowerCase() : '';
+
+    const [helloRes, modelsRes, quotasRes] = await Promise.all([
+      client.getHello().catch((err) => ({ error: err.message })),
+      client.listModels({ kind: args.kind }),
+      includeQuotas
+        ? client.getQuotas({ kept: keptQuotas }).catch((err) => ({ error: err.message }))
+        : Promise.resolve(null),
+    ]);
+
+    let models = Array.isArray(modelsRes?.data) ? modelsRes.data : [];
+    if (providerFilter) {
+      models = models.filter(
+        (m) =>
+          String(m.id || '').toLowerCase().startsWith(`${providerFilter}/`) ||
+          String(m.owned_by || '').toLowerCase() === providerFilter,
+      );
+    }
+
+    const result = {
+      gateway: client.baseUrl,
+      hello: helloRes,
+      count: models.length,
+      models: models.map((m) => ({
+        id: m.id,
+        owned_by: m.owned_by,
+        display_name: m.display_name,
+        reasoning: m.reasoning,
+        reasoning_levels: m.reasoning_levels,
+        context_window: m.context_window,
+        max_output_tokens: m.max_output_tokens,
+      })),
+    };
+
+    if (includeQuotas) {
+      if (quotasRes?.error) {
+        result.quotas_error = quotasRes.error;
+      } else {
+        const quotas = Array.isArray(quotasRes?.data) ? quotasRes.data : [];
+        result.quotas = providerFilter
+          ? quotas.filter((q) => String(q.provider || '').toLowerCase() === providerFilter)
+          : quotas;
+      }
+    }
+
+    return result;
+  },
+);
+
+server.registerTool(
+  {
+    name: 'magpie_subagent_run',
+    description:
+      'Run a single standalone subagent on any local Magpie gateway model with workspace tools and return its final response.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        model: { type: 'string', description: 'Exact Magpie model ID (e.g. "auto/deepseek-v4.1-flash", "codex/gpt-6.2-sol").' },
+        prompt: { type: 'string', description: 'Task prompt for the subagent.' },
+        cwd: { type: 'string', description: 'Workspace directory path (defaults to current working directory).' },
+        mode: {
+          type: 'string',
+          enum: ['readonly', 'readwrite'],
+          description: 'Tool permission mode: "readonly" (default) or "readwrite".',
+        },
+        reasoning_effort: { type: 'string', description: 'Optional reasoning effort (e.g. "low", "high", "xhigh").' },
+        max_steps: { type: 'integer', description: 'Maximum model/tool loop iterations (default 20, max 60).' },
+        system_prompt: { type: 'string', description: 'Optional custom system prompt.' },
+      },
+      required: ['model', 'prompt'],
+    },
+  },
+  async (args) => manager.runOneShot(args),
+);
+
+server.registerTool(
+  {
+    name: 'magpie_swarm_create',
+    description: 'Create and initialize a new Magpie-backed parallel swarm session with a shared message board.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        swarm_id: { type: 'string', description: 'Optional custom swarm ID ([a-zA-Z0-9_-]{1,64}). Auto-generated if omitted.' },
+        title: { type: 'string', description: 'Human-readable swarm title.' },
+        cwd: { type: 'string', description: 'Base workspace directory path (defaults to current working directory).' },
+      },
+    },
+  },
+  async (args) => manager.createSwarm(args),
+);
+
+server.registerTool(
+  {
+    name: 'magpie_swarm_add',
+    description:
+      'Add one or more workers (or a sharded group via `tasks` / `n`) running on specific Magpie gateway models and launch them in parallel.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        swarm_id: { type: 'string', description: 'Swarm ID created by magpie_swarm_create.' },
+        name: { type: 'string', description: 'Lowercase worker name (or base name when `n` or `tasks` is set).' },
+        model: { type: 'string', description: 'Exact Magpie gateway model ID from magpie_models.' },
+        brief: { type: 'string', description: 'Public assignment posted on the board for this worker.' },
+        role: { type: 'string', description: 'Worker role label (default "worker").' },
+        mode: {
+          type: 'string',
+          enum: ['readonly', 'readwrite'],
+          description: 'Tool permission mode: "readonly" (default) or "readwrite".',
+        },
+        workspace: {
+          type: 'string',
+          enum: ['inherit', 'worktree'],
+          description: '"inherit" shares `cwd` (use for readers/verifiers); "worktree" creates an isolated git worktree (use for parallel editors).',
+        },
+        cwd: { type: 'string', description: 'Optional workspace directory override.' },
+        reasoning_effort: { type: 'string', description: 'Optional reasoning effort supported by the selected model.' },
+        max_steps: { type: 'integer', description: 'Maximum steps per turn (default 20, max 60).' },
+        fork: { type: 'string', description: 'Optional existing worker name whose conversation history to fork.' },
+        tasks: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional slice targets spawning `<name>-1..k` in parallel.',
+        },
+        n: { type: 'integer', description: 'Optional homogeneous copy count spawning `<name>-1..n`.' },
+      },
+      required: ['swarm_id', 'name', 'model', 'brief'],
+    },
+  },
+  async (args) => manager.addWorker(args),
+);
+
+server.registerTool(
+  {
+    name: 'magpie_swarm_status',
+    description: 'Inspect swarm state, active/waiting/error/killed workers, token usage, and Magpie routing info.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        swarm_id: { type: 'string', description: 'Swarm ID.' },
+      },
+      required: ['swarm_id'],
+    },
+  },
+  async (args) => manager.getStatus(args),
+);
+
+server.registerTool(
+  {
+    name: 'magpie_swarm_post',
+    description: 'Post a message onto the swarm board and wake any @mentioned waiting workers.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        swarm_id: { type: 'string', description: 'Swarm ID.' },
+        text: { type: 'string', description: 'Message text (use @<worker> or @all to wake workers).' },
+        from: { type: 'string', description: 'Sender name (default "coordinator").' },
+      },
+      required: ['swarm_id', 'text'],
+    },
+  },
+  async (args) => manager.postMessage(args),
+);
+
+server.registerTool(
+  {
+    name: 'magpie_swarm_board',
+    description: 'Read messages from the swarm board after sequence number `since`.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        swarm_id: { type: 'string', description: 'Swarm ID.' },
+        since: { type: 'integer', description: 'Return posts with seq > since (default 0).' },
+        limit: { type: 'integer', description: 'Max posts to return (default 100, max 500).' },
+      },
+      required: ['swarm_id'],
+    },
+  },
+  async (args) => manager.readBoard(args),
+);
+
+server.registerTool(
+  {
+    name: 'magpie_swarm_wait',
+    description: 'Event-driven wait for new board posts, coordinator mentions, or all workers becoming idle.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        swarm_id: { type: 'string', description: 'Swarm ID.' },
+        since: { type: 'integer', description: 'Ignore posts with seq <= since (default 0).' },
+        wait_for: {
+          type: 'string',
+          enum: ['any_post', 'mention_coordinator', 'idle'],
+          description: 'Condition to wait for (default "any_post").',
+        },
+        timeout_seconds: { type: 'number', description: 'Timeout in seconds (default 60, max 300).' },
+      },
+      required: ['swarm_id'],
+    },
+  },
+  async (args) => manager.waitForActivity(args),
+);
+
+server.registerTool(
+  {
+    name: 'magpie_swarm_model',
+    description: 'Switch a waiting or errored worker to another Magpie gateway model while preserving its conversation history.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        swarm_id: { type: 'string', description: 'Swarm ID.' },
+        name: { type: 'string', description: 'Worker name.' },
+        model: { type: 'string', description: 'New Magpie gateway model ID.' },
+        reasoning_effort: { type: 'string', description: 'Optional updated reasoning effort.' },
+        resume: { type: 'boolean', description: 'Automatically resume an errored or pending worker (default true).' },
+      },
+      required: ['swarm_id', 'name', 'model'],
+    },
+  },
+  async (args) => manager.setModel(args),
+);
+
+server.registerTool(
+  {
+    name: 'magpie_swarm_kill',
+    description: 'Terminate a worker (or `<name>-1..k` group) and optionally remove its git worktree.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        swarm_id: { type: 'string', description: 'Swarm ID.' },
+        name: { type: 'string', description: 'Worker name or group prefix.' },
+        cleanup_worktree: { type: 'boolean', description: 'Remove created git worktree directory if true (default false).' },
+      },
+      required: ['swarm_id', 'name'],
+    },
+  },
+  async (args) => manager.killWorker(args),
+);
+
+const onSignal = () => {
+  manager.shutdown();
+  process.exit(0);
+};
+process.on('SIGINT', onSignal);
+process.on('SIGTERM', onSignal);
+
+server.start();

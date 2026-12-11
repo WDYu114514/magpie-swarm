@@ -1,0 +1,47 @@
+---
+name: magpie-swarm
+description: Orchestrate one-shot subagents and parallel multi-model swarm workers backed by the local Magpie gateway (`http://127.0.0.1:3425`). Use when the user asks to assign specific Magpie gateway models to subagents or swarm workers, run multi-model reviews/experiments, or bypass Antigravity's built-in model restriction for delegated workers.
+---
+
+# Magpie Swarm Playbook
+
+Use this workflow whenever subagents or swarm workers need to run on models served by the local Magpie gateway instead of Antigravity's built-in models.
+
+## 1. Discover available models and quotas
+
+Always check live models and cached quotas before spawning workers:
+
+```text
+magpie_models{include_quotas: true, kept_quotas: true}
+```
+
+- Filter with `provider` (e.g. `"auto"`, `"qwen"`, `"codex"`) when looking for a specific vendor.
+- Prefer routing groups (`auto/...` or `group/...`) when automatic fallback is desirable, or explicit `provider/model` IDs when the user requests a specific vendor/model.
+- Avoid providers whose quota window has `remaining: 0` before `resetsAt` or reports an `error`.
+
+## 2. Choose one-shot subagent vs. parallel swarm
+
+- **Single focused task** (one question, one review, one file inspection): call `magpie_subagent_run` directly.
+- **Multiple independent pieces or cross-model comparison/verification**: create a swarm with `magpie_swarm_create`, launch workers in parallel with `magpie_swarm_add`, and coordinate via `magpie_swarm_wait`, `magpie_swarm_board`, and `magpie_swarm_post`.
+
+## 3. Choose `mode` and `workspace` safely
+
+- **`mode: "readonly"`** (default): Use for analysts, reviewers, verifiers, and researchers. Exposes only `read_file`, `list_dir`, `search_text`, `post_board`, and `read_board`.
+- **`mode: "readwrite"` + `workspace: "worktree"`**: Use whenever multiple workers edit code or run tests in parallel. Each worker gets an isolated `git worktree` branch so edits never collide.
+- Keep `workspace: "inherit"` only for `readonly` workers or a single writer.
+
+## 4. Coordinate and handle quota exhaustion
+
+1. Launch all independent workers with `magpie_swarm_add` (they run asynchronously in the background; `add` returns immediately).
+2. Wait for progress with `magpie_swarm_wait{swarm_id, since, wait_for: "idle"}` (or `"any_post"` / `"mention_coordinator"`).
+3. Inspect results with `magpie_swarm_board` and `magpie_swarm_status`.
+4. If a worker enters `state: "error"` with `is_quota_error: true`, inspect `magpie_models` for another model with remaining allowance and call:
+   ```text
+   magpie_swarm_model{swarm_id, name, model: "<replacement-model>", resume: true}
+   ```
+   This preserves the worker's conversation history and resumes it on the new model.
+5. Clean up finished workers (and temporary worktrees if already merged/discarded) with `magpie_swarm_kill`.
+
+## 5. Using Magpie workers inside native `/swarm`
+
+When running inside a native Antigravity `/swarm` where the user asks for Magpie-hosted models on specific roles, the coordinator (or a native worker) can call `magpie_subagent_run` or `magpie_swarm_*` directly as an MCP bridge to delegate those subtasks to Magpie gateway models and post the verified results back to the native swarm board.

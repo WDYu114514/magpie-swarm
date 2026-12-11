@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <!-- Outer gateway ring with ~10% margin -->
+  <circle cx="64" cy="64" r="46" stroke="#38BDF8" stroke-width="5" stroke-dasharray="18 8" stroke-linecap="round"/>
+  <!-- Connecting spokes from center gateway hub to swarm nodes -->
+  <line x1="64" y1="64" x2="64" y2="28" stroke="#F59E0B" stroke-width="4" stroke-linecap="round"/>
+  <line x1="64" y1="64" x2="33" y2="82" stroke="#F59E0B" stroke-width="4" stroke-linecap="round"/>
+  <line x1="64" y1="64" x2="95" y2="82" stroke="#F59E0B" stroke-width="4" stroke-linecap="round"/>
+  <!-- Center Magpie gateway hub -->
+  <circle cx="64" cy="64" r="14" fill="#0F172A" stroke="#F59E0B" stroke-width="4.5"/>
+  <circle cx="64" cy="64" r="5" fill="#38BDF8"/>
+  <!-- Three swarm worker nodes -->
+  <circle cx="64" cy="28" r="9" fill="#0F172A" stroke="#38BDF8" stroke-width="4"/>
+  <circle cx="33" cy="82" r="9" fill="#0F172A" stroke="#38BDF8" stroke-width="4"/>
+  <circle cx="95" cy="82" r="9" fill="#0F172A" stroke="#38BDF8" stroke-width="4"/>
+</svg>

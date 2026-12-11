@@ -1,0 +1,18 @@
+{
+  "name": "magpie-swarm",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "description": "Antigravity plugin to run one-shot subagents and parallel multi-model swarm workers via a local Magpie gateway.",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "node --test tests/magpie-swarm.test.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/WDYu114514/magpie-swarm.git"
+  },
+  "license": "MIT"
+}

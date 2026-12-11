@@ -1,0 +1,5 @@
+# Magpie Swarm Routing Rule
+
+When the user asks to run subagents or swarm workers using models from the local Magpie gateway (such as `auto/*`, `codex/*`, `qwen/*`, `deepseek/*`, `opencode-go/*`, `workbuddy/*`, `trae-cn/*`, `minimax-code/*`, etc.) — whether in a standalone request or inside/alongside native `/swarm` — do **not** claim that Antigravity cannot select Magpie models.
+
+Instead, use the `magpie-swarm` MCP tools (`magpie_models`, `magpie_subagent_run`, `magpie_swarm_create`, `magpie_swarm_add`, `magpie_swarm_wait`, `magpie_swarm_board`, `magpie_swarm_status`, `magpie_swarm_post`, `magpie_swarm_model`, `magpie_swarm_kill`) and load the `magpie-swarm` skill when orchestrating multi-worker tasks.

@@ -1,0 +1,15 @@
+{
+  "name": "magpie-swarm",
+  "displayName": "Magpie Swarm",
+  "version": "1.0.0",
+  "author": "WDYu114514",
+  "homepage": "https://github.com/WDYu114514/magpie-swarm",
+  "repository": "https://github.com/WDYu114514/magpie-swarm",
+  "description": "Discover local Magpie gateway models/quotas and run one-shot subagents or parallel multi-model swarm workers backed by any local Magpie gateway model.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "列出当前本机 Magpie 网关可用的模型和剩余配额",
+    "用 Magpie 网关的不同模型并行启动一个 3 人蜂群来审查当前代码",
+    "用 Magpie 网关指定模型运行一个只读子智能体分析当前仓库"
+  ]
+}

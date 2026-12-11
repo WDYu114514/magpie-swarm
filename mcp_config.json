@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "magpie-swarm": {
+      "command": "node",
+      "args": [
+        "-e",
+        "const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{pathToFileURL}=require('node:url');const cands=[process.env.PLUGIN_ROOT&&path.join(process.env.PLUGIN_ROOT,'server','index.mjs'),path.resolve('server','index.mjs'),path.join(os.homedir(),'.gemini','config','plugins','magpie-swarm','server','index.mjs')].filter(Boolean);const entry=cands.find(p=>fs.existsSync(p));if(!entry){console.error('magpie-swarm entry not found:',cands);process.exit(1);}import(pathToFileURL(entry).href).catch(e=>{console.error(e);process.exit(1);});"
+      ]
+    }
+  }
+}
