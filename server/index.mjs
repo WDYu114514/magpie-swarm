@@ -65,6 +65,7 @@ server.registerTool(
       gateway: client.baseUrl,
       hello: helloRes,
       count: models.length,
+      presets: manager.getPresets(),
       models: models.map((m) => ({
         id: m.id,
         owned_by: m.owned_by,
@@ -95,11 +96,11 @@ server.registerTool(
   {
     name: 'magpie_subagent_run',
     description:
-      'Run a single standalone subagent on any local Magpie gateway model with workspace tools and return its final response.',
+      'Run a single standalone subagent on any local Magpie gateway model (or the saved Sidebar default_model) with workspace tools and return its final response.',
     inputSchema: {
       type: 'object',
       properties: {
-        model: { type: 'string', description: 'Exact Magpie model ID (e.g. "auto/deepseek-v4.1-flash", "codex/gpt-6.2-sol").' },
+        model: { type: 'string', description: 'Exact Magpie model ID (optional if default_model is saved in presets).' },
         prompt: { type: 'string', description: 'Task prompt for the subagent.' },
         cwd: { type: 'string', description: 'Workspace directory path (defaults to current working directory).' },
         mode: {
@@ -111,7 +112,7 @@ server.registerTool(
         max_steps: { type: 'integer', description: 'Maximum model/tool loop iterations (default 20, max 60).' },
         system_prompt: { type: 'string', description: 'Optional custom system prompt.' },
       },
-      required: ['model', 'prompt'],
+      required: ['prompt'],
     },
   },
   async (args) => manager.runOneShot(args),
@@ -137,13 +138,13 @@ server.registerTool(
   {
     name: 'magpie_swarm_add',
     description:
-      'Add one or more workers (or a sharded group via `tasks` / `n`) running on specific Magpie gateway models and launch them in parallel.',
+      'Add one or more workers (or a sharded group via `tasks` / `n`) running on specific Magpie gateway models (or saved Sidebar role presets) and launch them in parallel.',
     inputSchema: {
       type: 'object',
       properties: {
         swarm_id: { type: 'string', description: 'Swarm ID created by magpie_swarm_create.' },
         name: { type: 'string', description: 'Lowercase worker name (or base name when `n` or `tasks` is set).' },
-        model: { type: 'string', description: 'Exact Magpie gateway model ID from magpie_models.' },
+        model: { type: 'string', description: 'Exact Magpie gateway model ID (optional if role/default preset is saved).' },
         brief: { type: 'string', description: 'Public assignment posted on the board for this worker.' },
         role: { type: 'string', description: 'Worker role label (default "worker").' },
         mode: {
@@ -167,7 +168,7 @@ server.registerTool(
         },
         n: { type: 'integer', description: 'Optional homogeneous copy count spawning `<name>-1..n`.' },
       },
-      required: ['swarm_id', 'name', 'model', 'brief'],
+      required: ['swarm_id', 'name', 'brief'],
     },
   },
   async (args) => manager.addWorker(args),
@@ -278,6 +279,45 @@ server.registerTool(
     },
   },
   async (args) => manager.killWorker(args),
+);
+
+server.registerTool(
+  {
+    name: 'magpie_presets',
+    description: 'Read or update saved default and per-role Magpie model presets shared with the Magpie Swarm sidebar UI.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['get', 'set'],
+          description: '"get" returns current presets (default); "set" saves updated presets.',
+        },
+        default_model: { type: 'string', description: 'Default Magpie model ID when no role preset or explicit model is given.' },
+        default_reasoning_effort: { type: 'string', description: 'Default reasoning effort.' },
+        roles: {
+          type: 'object',
+          description: 'Role preset map: { [roleName]: { model, reasoning_effort, mode, workspace } }.',
+        },
+      },
+    },
+  },
+  async (args) => {
+    const action = args.action === 'set' ? 'set' : 'get';
+    if (action === 'get') {
+      return { presets: manager.getPresets() };
+    }
+    const current = manager.getPresets();
+    const merged = {
+      default_model: args.default_model !== undefined ? args.default_model : current.default_model,
+      default_reasoning_effort:
+        args.default_reasoning_effort !== undefined
+          ? args.default_reasoning_effort
+          : current.default_reasoning_effort,
+      roles: args.roles !== undefined ? args.roles : current.roles,
+    };
+    return { presets: manager.savePresets(merged) };
+  },
 );
 
 const onSignal = () => {

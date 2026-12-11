@@ -2,14 +2,16 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { MagpieClient } from '../server/magpie-client.mjs';
 import { SwarmManager } from '../server/swarm-manager.mjs';
 import { createWorkerToolkit, resolveSafePath } from '../server/worker-tools.mjs';
+import { createSidecarHandlers } from '../sidecars/magpie_board/handlers.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -311,7 +313,7 @@ test('SwarmManager supports isolated git worktree creation and cleanup', async (
   }
 });
 
-test('MCP stdio subprocess launched via mcp_config.json exposes all 10 tools and executes calls', async () => {
+test('MCP stdio subprocess launched via mcp_config.json exposes all 11 tools and executes calls', async () => {
   const mcpCfg = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'mcp_config.json'), 'utf8'));
   const serverCfg = mcpCfg.mcpServers['magpie-swarm'];
   const stateDir = makeTempDir('magpie-mcp-state-');
@@ -379,8 +381,9 @@ test('MCP stdio subprocess launched via mcp_config.json exposes all 10 tools and
 
     const listed = await rpc(2, 'tools/list', {}, true); // Also verifies Content-Length framing
     const toolNames = listed.result.tools.map((t) => t.name);
-    assert.equal(toolNames.length, 10);
+    assert.equal(toolNames.length, 11);
     assert.ok(toolNames.includes('magpie_models'));
+    assert.ok(toolNames.includes('magpie_presets'));
     assert.ok(toolNames.includes('magpie_subagent_run'));
     assert.ok(toolNames.includes('magpie_swarm_create'));
     assert.ok(toolNames.includes('magpie_swarm_add'));
@@ -393,13 +396,208 @@ test('MCP stdio subprocess launched via mcp_config.json exposes all 10 tools and
     assert.equal(modelsParsed.models[0].id, 'auto/test-model');
     assert.equal(modelsParsed.quotas[0].provider, 'test');
 
-    const runCall = await rpc(4, 'tools/call', {
+    const setPresetCall = await rpc(4, 'tools/call', {
+      name: 'magpie_presets',
+      arguments: { action: 'set', default_model: 'auto/test-model', default_reasoning_effort: 'high' },
+    });
+    assert.equal(setPresetCall.result.isError, false);
+    const setPresetParsed = JSON.parse(setPresetCall.result.content[0].text);
+    assert.equal(setPresetParsed.presets.default_model, 'auto/test-model');
+
+    // Calling magpie_subagent_run without explicit model resolves default_model from presets.json
+    const runCall = await rpc(5, 'tools/call', {
       name: 'magpie_subagent_run',
-      arguments: { model: 'auto/test-model', prompt: 'hello', cwd: PLUGIN_ROOT },
+      arguments: { prompt: 'hello', cwd: PLUGIN_ROOT },
     });
     assert.equal(runCall.result.isError, false);
     const runParsed = JSON.parse(runCall.result.content[0].text);
+    assert.equal(runParsed.model, 'auto/test-model');
     assert.equal(runParsed.reply, 'mcp-oneshot-ok');
+  } finally {
+    child.kill();
+    await gateway.close();
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('Presets fallback, listSwarms, cross-process reload, and sidecar handlers work end-to-end', async () => {
+  const ws = makeTempDir('magpie-sc-ws-');
+  const stateDir = makeTempDir('magpie-sc-state-');
+  const seenModels = [];
+
+  const gateway = await createMockGateway(async ({ method, path: reqPath, body }) => {
+    if (reqPath === '/api/hello') return { body: { name: 'magpie', version: '0.1.5662' } };
+    if (reqPath === '/v1/models') {
+      return {
+        body: {
+          object: 'list',
+          data: [
+            { id: 'auto/arch-model', owned_by: 'codex', display_name: 'Arch', reasoning: true, reasoning_levels: ['low', 'high'] },
+            { id: 'qwen/rev-model', owned_by: 'qwen', display_name: 'Rev', reasoning: true, reasoning_levels: ['low', 'max'] },
+          ],
+        },
+      };
+    }
+    if (reqPath === '/v1/magpie/quotas') {
+      return { body: { object: 'list', data: [{ provider: 'codex', windows: [{ name: '5h', remaining: 90 }] }] } };
+    }
+    if (reqPath === '/v1/magpie/route') return { body: { route: { model: 'auto/arch-model', done: true } } };
+    if (method === 'POST' && reqPath === '/v1/chat/completions') {
+      seenModels.push({ model: body.model, effort: body.reasoning_effort });
+      return { body: { choices: [{ message: { role: 'assistant', content: `done by ${body.model}` } }] } };
+    }
+    return { status: 404, body: { error: { message: 'not found' } } };
+  });
+
+  try {
+    const client = new MagpieClient({ baseUrl: gateway.url });
+    const mcpManager = new SwarmManager({ client, stateDir });
+    const sidecarManager = new SwarmManager({ client, stateDir });
+    const handlers = createSidecarHandlers({
+      client,
+      manager: sidecarManager,
+      staticDir: path.join(PLUGIN_ROOT, 'sidecars', 'magpie_board'),
+    });
+
+    // Save presets via Sidecar handler and verify MCP manager sees them & uses role fallback
+    const saved = handlers.postPresets({
+      default_model: 'auto/arch-model',
+      default_reasoning_effort: 'high',
+      roles: {
+        reviewer: { model: 'qwen/rev-model', reasoning_effort: 'max', mode: 'readonly', workspace: 'inherit' },
+      },
+    });
+    assert.equal(saved.presets.roles.reviewer.model, 'qwen/rev-model');
+
+    // Create swarm via Sidecar handler with a file:// URI (matching window.sidecar.getWorkspaceUris())
+    const created = handlers.postCreateSwarm({
+      swarm_id: 'sc-swarm',
+      title: 'Sidecar Test',
+      cwd: pathToFileURL(ws).href,
+    });
+    assert.equal(created.cwd, ws);
+
+    // MCP manager adds reviewer without specifying model -> uses presets.roles.reviewer
+    await mcpManager.addWorker({
+      swarm_id: 'sc-swarm',
+      name: 'reviewer',
+      brief: 'Review repo via preset',
+    });
+    await mcpManager.waitForActivity({ swarm_id: 'sc-swarm', since: 0, wait_for: 'idle', timeout_seconds: 5 });
+    assert.ok(seenModels.some((entry) => entry.model === 'qwen/rev-model' && entry.effort === 'max'));
+
+    // Cross-process reload: Sidecar manager sees swarm & posts written by MCP manager
+    const boot = await handlers.getBootstrap();
+    assert.equal(boot.models.length, 2);
+    assert.equal(boot.swarms.length, 1);
+    assert.equal(boot.swarms[0].swarm_id, 'sc-swarm');
+
+    const snap = handlers.getSwarm({ swarm_id: 'sc-swarm', since: 0 });
+    assert.equal(snap.status.members.length, 1);
+    assert.equal(snap.status.members[0].model, 'qwen/rev-model');
+    assert.ok(snap.board.posts.some((p) => p.agent === 'reviewer' && p.text.includes('qwen/rev-model')));
+
+    // Post board message, hot-swap model, and kill via Sidecar handlers
+    const postRes = handlers.postMessage({ swarm_id: 'sc-swarm', text: 'check #1' });
+    assert.ok(postRes.seq >= 2);
+    const swapRes = await handlers.postSetModel({ swarm_id: 'sc-swarm', name: 'reviewer', model: 'auto/arch-model', resume: false });
+    assert.equal(swapRes.model, 'auto/arch-model');
+    const killRes = handlers.postKillWorker({ swarm_id: 'sc-swarm', name: 'reviewer' });
+    assert.equal(killRes.killed[0].name, 'reviewer');
+
+    // Verify static assets load cleanly
+    assert.match(handlers.readStatic('index.html'), /Magpie Swarm/);
+    assert.match(handlers.readStatic('styles.css'), /--ms-bg/);
+    assert.match(handlers.readStatic('app.js'), /\/api\/bootstrap/);
+
+    mcpManager.shutdown();
+    sidecarManager.shutdown();
+  } finally {
+    await gateway.close();
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('sidecar.json is valid and magpie_board main.mjs boots via sidecar_sdk', async (t) => {
+  const sidecarDir = path.join(PLUGIN_ROOT, 'sidecars', 'magpie_board');
+  const manifest = JSON.parse(fs.readFileSync(path.join(sidecarDir, 'sidecar.json'), 'utf8'));
+  assert.equal(manifest.has_web_ui, true);
+  assert.equal(manifest.ui_config.views[0].entrypoint, 'SIDECAR_UI_ENTRYPOINT_AUX_PANE');
+  assert.equal(manifest.ui_config.views[0].path, '/');
+
+  const loaderPath = path.join(os.homedir(), '.gemini', 'config', 'node_modules', 'sidecar_sdk', 'register_loader.js');
+  if (!fs.existsSync(loaderPath)) {
+    t.skip('Antigravity sidecar_sdk is not installed on this host');
+    return;
+  }
+
+  const getFreePort = () =>
+    new Promise((resolve, reject) => {
+      const srv = net.createServer();
+      srv.listen(0, '127.0.0.1', () => {
+        const { port } = srv.address();
+        srv.close(() => resolve(port));
+      });
+      srv.on('error', reject);
+    });
+
+  const port = await getFreePort();
+  const stateDir = makeTempDir('magpie-sidecar-boot-');
+  const gateway = await createMockGateway(async ({ path: reqPath }) => {
+    if (reqPath === '/api/hello') return { body: { name: 'magpie', version: '0.1.5662' } };
+    if (reqPath === '/v1/models') return { body: { object: 'list', data: [{ id: 'auto/boot-model', owned_by: 'test', display_name: 'Boot' }] } };
+    if (reqPath === '/v1/magpie/quotas') return { body: { object: 'list', data: [] } };
+    return { status: 404, body: {} };
+  });
+
+  const child = spawn(
+    'node',
+    ['--import', pathToFileURL(loaderPath).href, 'main.mjs'],
+    {
+      cwd: sidecarDir,
+      env: {
+        ...process.env,
+        ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+        ANTIGRAVITY_CSRF_TOKEN: 'test-csrf',
+        ANTIGRAVITY_SIDECAR_WEB_PORT: String(port),
+        MAGPIE_BASE_URL: gateway.url,
+        MAGPIE_SWARM_STATE_DIR: stateDir,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+
+  let ready = false;
+  let logs = '';
+  child.stdout.on('data', (d) => {
+    logs += d.toString('utf8');
+    if (logs.includes('[sidecar] listening')) ready = true;
+  });
+  child.stderr.on('data', (d) => {
+    logs += d.toString('utf8');
+  });
+
+  try {
+    const deadline = Date.now() + 6000;
+    while (!ready && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    assert.equal(ready, true, `Sidecar failed to listen: ${logs}`);
+
+    const [htmlRes, cssRes, jsRes, bootRes] = await Promise.all([
+      fetch(`http://127.0.0.1:${port}/`),
+      fetch(`http://127.0.0.1:${port}/styles.css`),
+      fetch(`http://127.0.0.1:${port}/app.js`),
+      fetch(`http://127.0.0.1:${port}/api/bootstrap`),
+    ]);
+    assert.equal(htmlRes.status, 200);
+    assert.equal(cssRes.status, 200);
+    assert.equal(jsRes.status, 200);
+    assert.equal(bootRes.status, 200);
+
+    const bootJson = await bootRes.json();
+    assert.equal(bootJson.models[0].id, 'auto/boot-model');
   } finally {
     child.kill();
     await gateway.close();

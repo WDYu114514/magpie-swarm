@@ -22,11 +22,20 @@ git clone https://github.com/WDYu114514/magpie-swarm.git "$HOME\.gemini\config\p
 
 - **`plugin.json` / `assets/logo.svg`**: Plugin manifest and icon.
 - **`mcp_config.json`**: Registers the zero-dependency stdio MCP server (`node`) resolved dynamically via `PLUGIN_ROOT`, CWD, or `~/.gemini/config/plugins/magpie-swarm/server/index.mjs`.
-- **`server/index.mjs`**: MCP tool registry exposing 10 tools over stdio JSON-RPC 2.0 (`server/protocol.mjs`).
+- **`server/index.mjs`**: MCP tool registry exposing 11 tools over stdio JSON-RPC 2.0 (`server/protocol.mjs`).
+- **`server/presets.mjs`**: Persistent default & per-role model presets (`presets.json`) shared between the MCP server and the Sidebar UI.
 - **`server/magpie-client.mjs`**: HTTP client for `/api/hello`, `/v1/models`, `/v1/magpie/quotas`, `/v1/magpie/route`, and `/v1/chat/completions` (with `X-Magpie-Session` tracking and quota-error classification).
 - **`server/worker-tools.mjs`**: Workspace-sandboxed tools for workers (`read_file`, `list_dir`, `search_text`, `post_board`, `read_board`, plus `write_file`, `edit_file`, `run_command` in `readwrite` mode).
 - **`server/swarm-manager.mjs`**: Parallel swarm runtime, persistent `board.jsonl` + `members.json` + per-worker conversation state, `@mention` routing, event-driven waiting, git `worktree` isolation, and hot model switching.
+- **`sidecars/magpie_board/`**: Antigravity Sidebar UI (Sidecar) with provider-grouped model dropdowns, role presets, quota overview, worker management with inline model hot-swap, and live board composer.
 - **`skills/magpie-swarm/SKILL.md` & `rules/AGENTS.md`**: Agent guidance for choosing models, quotas, isolation modes, and quota fallback.
+
+## Sidebar UI (Sidecar)
+
+Open the **Magpie Swarm** sidecar panel in Antigravity to:
+- Pick default subagent & per-role models (`architect`, `coder`, `reviewer`, `researcher`, or custom roles) using provider-grouped dropdowns annotated with remaining quota.
+- Save presets to `presets.json` or click **Send to Chat** (`发送配模到对话`) to push your chosen mapping directly into the active conversation.
+- Create swarms, launch workers with 1-click role preset chips, monitor steps/tokens/actual routed upstream, hot-swap models inline, and chat on the live swarm board.
 
 ## MCP Tools
 
@@ -42,6 +51,7 @@ git clone https://github.com/WDYu114514/magpie-swarm.git "$HOME\.gemini\config\p
 | `magpie_swarm_wait` | Event-driven wait for `any_post`, `mention_coordinator`, or `idle`. |
 | `magpie_swarm_model` | Hot-swap a worker's Magpie model while preserving history and resuming errors. |
 | `magpie_swarm_kill` | Abort a worker (or group) and optionally remove its git worktree. |
+| `magpie_presets` | Read or update default & per-role model presets shared with the Sidebar UI. |
 
 ## Environment Configuration (Optional)
 

@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readPresets, resolvePresetForRole, writePresets } from './presets.mjs';
 import { createWorkerToolkit } from './worker-tools.mjs';
 
 const WORKER_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/;
@@ -11,7 +12,7 @@ const SWARM_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/;
 const DEFAULT_MAX_STEPS = 20;
 const DEFAULT_MAX_BOARD_POSTS = 200;
 
-function defaultStateDir() {
+export function defaultStateDir() {
   if (process.env.MAGPIE_SWARM_STATE_DIR && process.env.MAGPIE_SWARM_STATE_DIR.trim()) {
     return path.resolve(process.env.MAGPIE_SWARM_STATE_DIR);
   }
@@ -82,16 +83,23 @@ export class SwarmManager extends EventEmitter {
     return path.join(this._swarmDir(swarmId), 'workers', `${workerName}.json`);
   }
 
-  _loadSwarm(swarmId) {
-    if (this.swarms.has(swarmId)) {
-      return this.swarms.get(swarmId);
+  _hasActiveTurnsForSwarm(swarmId) {
+    const prefix = `${swarmId}:`;
+    for (const key of this.runningTurns.keys()) {
+      if (key.startsWith(prefix)) return true;
     }
-    const membersPath = this._membersFile(swarmId);
-    if (!fs.existsSync(membersPath)) {
-      throw new Error(`Swarm not found: ${swarmId}`);
+    return false;
+  }
+
+  _statMtime(filePath) {
+    try {
+      return fs.statSync(filePath).mtimeMs;
+    } catch {
+      return 0;
     }
-    const meta = JSON.parse(fs.readFileSync(membersPath, 'utf8'));
-    const boardPath = this._boardFile(swarmId);
+  }
+
+  _readBoardFromDisk(boardPath) {
     const board = [];
     if (fs.existsSync(boardPath)) {
       const lines = fs.readFileSync(boardPath, 'utf8').split(/\r?\n/).filter(Boolean);
@@ -99,11 +107,40 @@ export class SwarmManager extends EventEmitter {
         board.push(JSON.parse(line));
       }
     }
-    for (const member of Object.values(meta.members || {})) {
-      if (member.state === 'working') {
-        member.state = 'waiting';
+    return board;
+  }
+
+  _loadSwarm(swarmId) {
+    const membersPath = this._membersFile(swarmId);
+    const boardPath = this._boardFile(swarmId);
+
+    if (this.swarms.has(swarmId)) {
+      const cached = this.swarms.get(swarmId);
+      if (!this._hasActiveTurnsForSwarm(swarmId)) {
+        const membersMtimeMs = this._statMtime(membersPath);
+        const boardMtimeMs = this._statMtime(boardPath);
+        if (membersMtimeMs && membersMtimeMs !== cached.membersMtimeMs) {
+          const meta = JSON.parse(fs.readFileSync(membersPath, 'utf8'));
+          cached.title = meta.title || cached.title;
+          cached.cwd = meta.cwd || cached.cwd;
+          cached.created_at = meta.created_at || cached.created_at;
+          cached.max_board_posts = meta.max_board_posts || DEFAULT_MAX_BOARD_POSTS;
+          cached.members = meta.members || {};
+          cached.membersMtimeMs = membersMtimeMs;
+        }
+        if (boardMtimeMs && boardMtimeMs !== cached.boardMtimeMs) {
+          cached.board = this._readBoardFromDisk(boardPath);
+          cached.boardMtimeMs = boardMtimeMs;
+        }
       }
+      return cached;
     }
+
+    if (!fs.existsSync(membersPath)) {
+      throw new Error(`Swarm not found: ${swarmId}`);
+    }
+    const meta = JSON.parse(fs.readFileSync(membersPath, 'utf8'));
+    const board = this._readBoardFromDisk(boardPath);
     const swarm = {
       id: meta.id || swarmId,
       title: meta.title || swarmId,
@@ -112,6 +149,8 @@ export class SwarmManager extends EventEmitter {
       max_board_posts: meta.max_board_posts || DEFAULT_MAX_BOARD_POSTS,
       members: meta.members || {},
       board,
+      membersMtimeMs: this._statMtime(membersPath),
+      boardMtimeMs: this._statMtime(boardPath),
     };
     this.swarms.set(swarmId, swarm);
     return swarm;
@@ -128,7 +167,63 @@ export class SwarmManager extends EventEmitter {
       max_board_posts: swarm.max_board_posts,
       members: swarm.members,
     };
-    fs.writeFileSync(this._membersFile(swarm.id), JSON.stringify(payload, null, 2), 'utf8');
+    const file = this._membersFile(swarm.id);
+    fs.writeFileSync(file, JSON.stringify(payload, null, 2), 'utf8');
+    swarm.membersMtimeMs = this._statMtime(file);
+  }
+
+  /**
+   * Read saved default & role presets.
+   */
+  getPresets() {
+    return readPresets(this.stateDir);
+  }
+
+  /**
+   * Save default & role presets.
+   */
+  savePresets(nextPresets) {
+    return writePresets(this.stateDir, nextPresets);
+  }
+
+  /**
+   * List all persisted swarms under `stateDir`, sorted newest-first.
+   */
+  listSwarms() {
+    if (!fs.existsSync(this.stateDir)) return [];
+    const entries = fs.readdirSync(this.stateDir, { withFileTypes: true });
+    const summaries = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      if (!SWARM_ID_RE.test(entry.name)) continue;
+      const membersPath = path.join(this.stateDir, entry.name, 'members.json');
+      if (!fs.existsSync(membersPath)) continue;
+      try {
+        const swarm = this._loadSwarm(entry.name);
+        const memberList = Object.values(swarm.members || {});
+        const workingCount = memberList.filter((m) => m.state === 'working').length;
+        const latestMemberAt = memberList.reduce(
+          (acc, m) => (m.updated_at && m.updated_at > acc ? m.updated_at : acc),
+          '',
+        );
+        const latestBoardAt = swarm.board.length > 0 ? swarm.board[swarm.board.length - 1].time : '';
+        const updatedAt = [swarm.created_at || '', latestMemberAt, latestBoardAt].sort().pop() || '';
+        summaries.push({
+          swarm_id: swarm.id,
+          title: swarm.title,
+          cwd: swarm.cwd,
+          created_at: swarm.created_at,
+          updated_at: updatedAt,
+          head: swarm.board.length,
+          member_count: memberList.length,
+          working_count: workingCount,
+        });
+      } catch {
+        // Ignore malformed directories
+      }
+    }
+    summaries.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+    return summaries;
   }
 
   _loadWorkerMessages(swarmId, workerName) {
@@ -189,6 +284,8 @@ export class SwarmManager extends EventEmitter {
       max_board_posts: DEFAULT_MAX_BOARD_POSTS,
       members: {},
       board: [],
+      membersMtimeMs: 0,
+      boardMtimeMs: this._statMtime(this._boardFile(id)),
     };
     this.swarms.set(id, swarm);
     this._saveMembers(swarm);
@@ -210,7 +307,9 @@ export class SwarmManager extends EventEmitter {
       time: nowIso(),
     };
     swarm.board.push(entry);
-    fs.appendFileSync(this._boardFile(swarm.id), JSON.stringify(entry) + '\n', 'utf8');
+    const boardFile = this._boardFile(swarm.id);
+    fs.appendFileSync(boardFile, JSON.stringify(entry) + '\n', 'utf8');
+    swarm.boardMtimeMs = this._statMtime(boardFile);
     this.emit(`swarm:${swarm.id}`, { type: 'post', post: entry });
     return entry;
   }
@@ -464,8 +563,8 @@ export class SwarmManager extends EventEmitter {
     model,
     brief,
     role = 'worker',
-    mode = 'readonly',
-    workspace = 'inherit',
+    mode,
+    workspace,
     cwd,
     reasoning_effort,
     max_steps = DEFAULT_MAX_STEPS,
@@ -481,14 +580,32 @@ export class SwarmManager extends EventEmitter {
     if (!brief || !String(brief).trim()) {
       throw new Error('brief is required');
     }
-    if (mode !== 'readonly' && mode !== 'readwrite') {
-      throw new Error(`Invalid mode "${mode}": must be "readonly" or "readwrite"`);
+
+    const presets = this.getPresets();
+    const roleHint = role && role !== 'worker' ? role : baseName;
+    const resolvedPreset = resolvePresetForRole(presets, roleHint);
+    const effectiveModel = String(model || resolvedPreset.model || '').trim();
+    if (!effectiveModel) {
+      throw new Error(
+        `No model provided and no preset/default model configured for role "${roleHint}". Pick a model in the Magpie Swarm sidebar or pass model explicitly.`,
+      );
     }
-    if (workspace !== 'inherit' && workspace !== 'worktree') {
-      throw new Error(`Invalid workspace "${workspace}": must be "inherit" or "worktree"`);
+    const effectiveMode = mode !== undefined && mode !== '' ? mode : resolvedPreset.mode || 'readonly';
+    const effectiveWorkspace =
+      workspace !== undefined && workspace !== '' ? workspace : resolvedPreset.workspace || 'inherit';
+    const effectiveEffort =
+      reasoning_effort !== undefined
+        ? reasoning_effort
+        : resolvedPreset.reasoning_effort || undefined;
+
+    if (effectiveMode !== 'readonly' && effectiveMode !== 'readwrite') {
+      throw new Error(`Invalid mode "${effectiveMode}": must be "readonly" or "readwrite"`);
+    }
+    if (effectiveWorkspace !== 'inherit' && effectiveWorkspace !== 'worktree') {
+      throw new Error(`Invalid workspace "${effectiveWorkspace}": must be "inherit" or "worktree"`);
     }
 
-    await this._validateModel(model);
+    await this._validateModel(effectiveModel);
 
     let forkMessages = null;
     if (fork) {
@@ -543,7 +660,7 @@ export class SwarmManager extends EventEmitter {
       let workerWorkspacePath = baseCwd;
       let branchName = null;
 
-      if (workspace === 'worktree') {
+      if (effectiveWorkspace === 'worktree') {
         const worktreeDir = path.join(this._swarmDir(swarm.id), 'worktrees', spec.workerName);
         fs.mkdirSync(path.dirname(worktreeDir), { recursive: true });
         branchName = `magpie-swarm-${swarm.id}-${spec.workerName}-${crypto.randomBytes(2).toString('hex')}`;
@@ -563,11 +680,11 @@ export class SwarmManager extends EventEmitter {
       const member = {
         name: spec.workerName,
         group_prefix: spec.groupPrefix,
-        model: String(model).trim(),
-        reasoning_effort: reasoning_effort ? String(reasoning_effort).trim() : null,
+        model: effectiveModel,
+        reasoning_effort: effectiveEffort ? String(effectiveEffort).trim() : null,
         role: String(role || 'worker'),
-        mode,
-        workspace_mode: workspace,
+        mode: effectiveMode,
+        workspace_mode: effectiveWorkspace,
         workspace_path: workerWorkspacePath,
         branch_name: branchName,
         state: 'waiting',
@@ -895,7 +1012,19 @@ export class SwarmManager extends EventEmitter {
     if (mode !== 'readonly' && mode !== 'readwrite') {
       throw new Error(`Invalid mode "${mode}": must be "readonly" or "readwrite"`);
     }
-    await this._validateModel(model);
+    const presets = this.getPresets();
+    const resolvedModel = String(model || presets.default_model || '').trim();
+    if (!resolvedModel) {
+      throw new Error(
+        'No model provided and no default_model saved in presets. Pick a model in the Magpie Swarm sidebar or pass model explicitly.',
+      );
+    }
+    const resolvedEffort =
+      reasoning_effort !== undefined
+        ? reasoning_effort
+        : presets.default_reasoning_effort || undefined;
+
+    await this._validateModel(resolvedModel);
 
     const workspacePath = path.resolve(cwd || process.cwd());
     if (!fs.existsSync(workspacePath) || !fs.statSync(workspacePath).isDirectory()) {
@@ -926,10 +1055,10 @@ export class SwarmManager extends EventEmitter {
 
     for (let step = 0; step < limit; step++) {
       const completion = await this.client.chatCompletions({
-        model: String(model).trim(),
+        model: resolvedModel,
         messages,
         tools: toolkit.toolDefs,
-        reasoning_effort: reasoning_effort ? String(reasoning_effort).trim() : undefined,
+        reasoning_effort: resolvedEffort ? String(resolvedEffort).trim() : undefined,
         sessionId,
       });
 
@@ -986,7 +1115,7 @@ export class SwarmManager extends EventEmitter {
     }
 
     return {
-      model: String(model).trim(),
+      model: resolvedModel,
       session_id: sessionId,
       route,
       reply,

@@ -1,0 +1,44 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { SidecarApp, Response } from 'sidecar_sdk';
+import { MagpieClient } from '../../server/magpie-client.mjs';
+import { SwarmManager } from '../../server/swarm-manager.mjs';
+import { createSidecarHandlers } from './handlers.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const client = new MagpieClient();
+const manager = new SwarmManager({ client });
+const handlers = createSidecarHandlers({ client, manager, staticDir: __dirname });
+
+const app = new SidecarApp();
+
+for (const route of handlers.staticRoutes) {
+  if (route.path === '/') {
+    app.page('/', () => handlers.readStatic(route.file));
+  } else {
+    app.api(
+      route.path,
+      () => new Response(handlers.readStatic(route.file), { contentType: route.contentType }),
+      'GET',
+    );
+  }
+}
+
+app.api('/api/bootstrap', () => handlers.getBootstrap(), 'GET');
+app.api('/api/swarms', () => handlers.getSwarms(), 'GET');
+app.api('/api/swarm', (data) => handlers.getSwarm(data), 'GET');
+app.api('/api/presets', (data) => handlers.postPresets(data), 'POST');
+app.api('/api/swarms/create', (data) => handlers.postCreateSwarm(data), 'POST');
+app.api('/api/swarms/add', (data) => handlers.postAddWorker(data), 'POST');
+app.api('/api/swarms/post', (data) => handlers.postMessage(data), 'POST');
+app.api('/api/swarms/model', (data) => handlers.postSetModel(data), 'POST');
+app.api('/api/swarms/kill', (data) => handlers.postKillWorker(data), 'POST');
+
+const onSignal = () => {
+  manager.shutdown();
+  app.close().finally(() => process.exit(0));
+};
+process.on('SIGINT', onSignal);
+process.on('SIGTERM', onSignal);
+
+app.run();
