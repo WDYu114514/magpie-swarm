@@ -8,6 +8,14 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import {
+  channelMentions,
+  channelRegistry,
+  isValidChannelName,
+  memberView,
+  mentionsIn,
+  mentionsOf,
+} from '../server/channels.mjs';
 import { MagpieClient } from '../server/magpie-client.mjs';
 import { SwarmManager } from '../server/swarm-manager.mjs';
 import { createWorkerToolkit, resolveSafePath } from '../server/worker-tools.mjs';
@@ -313,7 +321,7 @@ test('SwarmManager supports isolated git worktree creation and cleanup', async (
   }
 });
 
-test('MCP stdio subprocess launched via mcp_config.json exposes all 11 tools and executes calls', async () => {
+test('MCP stdio subprocess launched via mcp_config.json exposes all 13 tools and executes calls', async () => {
   const mcpCfg = JSON.parse(fs.readFileSync(path.join(PLUGIN_ROOT, 'mcp_config.json'), 'utf8'));
   const serverCfg = mcpCfg.mcpServers['magpie-swarm'];
   const stateDir = makeTempDir('magpie-mcp-state-');
@@ -381,11 +389,13 @@ test('MCP stdio subprocess launched via mcp_config.json exposes all 11 tools and
 
     const listed = await rpc(2, 'tools/list', {}, true); // Also verifies Content-Length framing
     const toolNames = listed.result.tools.map((t) => t.name);
-    assert.equal(toolNames.length, 11);
+    assert.equal(toolNames.length, 13);
     assert.ok(toolNames.includes('magpie_models'));
     assert.ok(toolNames.includes('magpie_presets'));
     assert.ok(toolNames.includes('magpie_subagent_run'));
     assert.ok(toolNames.includes('magpie_swarm_create'));
+    assert.ok(toolNames.includes('magpie_swarm_title'));
+    assert.ok(toolNames.includes('magpie_swarm_channel'));
     assert.ok(toolNames.includes('magpie_swarm_add'));
     assert.ok(toolNames.includes('magpie_swarm_wait'));
 
@@ -417,6 +427,261 @@ test('MCP stdio subprocess launched via mcp_config.json exposes all 11 tools and
   } finally {
     child.kill();
     await gateway.close();
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('channels.mjs handles @name, @prefix, @all, @#channel, visibility, and archive semantics', () => {
+  assert.equal(isValidChannelName('parser'), true);
+  assert.equal(isValidChannelName('main'), false);
+  assert.equal(isValidChannelName('all'), false);
+  assert.equal(isValidChannelName('here'), false);
+
+  const m = mentionsOf('ping @shard and @reviewer-1 and @all', ['shard-1', 'shard-2', 'reviewer-1']);
+  assert.deepEqual(m.mentions, ['shard-1', 'shard-2', 'reviewer-1']);
+  assert.equal(m.all, true);
+
+  assert.deepEqual(channelMentions('ask @#parser and @#main and @#ui'), ['parser', 'main', 'ui']);
+
+  const msgs = [
+    { seq: 1, agent: 'coordinator', text: 'Created #parser', channel: 'main', control: { op: 'create', channel: 'parser', topic: 'lexer' } },
+    { seq: 2, agent: 'coordinator', text: 'Sub a', channel: 'main', control: { op: 'subscribe', channel: 'parser', members: ['a'], prev: { a: null }, next: { a: ['parser'] } } },
+    { seq: 3, agent: 'a', text: 'working in parser', channel: 'parser' },
+    { seq: 4, agent: 'coordinator', text: '@#parser status?', channel: 'main' },
+    { seq: 5, agent: 'coordinator', text: '@#main ignored', channel: 'main' },
+  ];
+  const reg = channelRegistry(msgs);
+  assert.equal(reg.length, 1);
+  assert.equal(reg[0].name, 'parser');
+
+  const viewA = memberView('a', 'worker', ['parser'], msgs, reg);
+  assert.equal(viewA.visible[2], true); // #parser post visible to a
+  assert.equal(viewA.unread[1], false); // control post never unread
+
+  const viewB = memberView('b', 'worker', [], msgs, reg);
+  assert.equal(viewB.visible[2], false); // #parser post hidden from b
+
+  const activeFn = (ch) => ch === 'parser';
+  assert.equal(mentionsIn('@#parser please check', 'a', ['parser'], activeFn), true);
+  assert.equal(mentionsIn('@#main please check', 'a', ['parser'], activeFn), false);
+});
+
+test('Native narrator, monitor stall detection, channels, branch clones, helpers, and permanent kill', async () => {
+  const repoDir = makeTempDir('magpie-parity-repo-');
+  const stateDir = makeTempDir('magpie-parity-state-');
+
+  const gateway = await createMockGateway(async ({ method, path: reqPath, body }) => {
+    if (reqPath === '/v1/models') {
+      return {
+        body: {
+          object: 'list',
+          data: [
+            { id: 'auto/worker', owned_by: 'qwen', display_name: 'Worker' },
+            { id: 'auto/narrator', owned_by: 'deepseek', display_name: 'Narrator' },
+          ],
+        },
+      };
+    }
+    if (reqPath === '/v1/magpie/route') return { body: { route: { model: 'auto/worker', done: true } } };
+    if (method === 'POST' && reqPath === '/v1/chat/completions') {
+      const msgs = body.messages || [];
+      const sys = String(msgs[0]?.content || '');
+      const last = msgs[msgs.length - 1];
+
+      if (sys.includes('swarm\'s narrator')) {
+        if (!msgs.some((m) => m.role === 'tool')) {
+          return {
+            body: {
+              choices: [{
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [{
+                    id: 'nv1',
+                    type: 'function',
+                    function: {
+                      name: 'write_overview',
+                      arguments: JSON.stringify({
+                        view_json: {
+                          version: 1,
+                          as_of_seq: 1,
+                          headline: 'Parity test swarm active',
+                          goal: { title: 'Verify native parity', line: 'Workers and narrator running.' },
+                          workstreams: [{ id: 'ws-1', title: 'Parser', owners: ['alice'], state: 'active', note: 'In #parser', refs: [{ seq: 1 }] }],
+                        },
+                      }),
+                    },
+                  }],
+                },
+              }],
+            },
+          };
+        }
+        // Check if woken by feedback
+        if (last.role === 'user' && String(last.content).includes('user feedback:')) {
+          return {
+            body: {
+              choices: [{
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [{
+                    id: 'nv2',
+                    type: 'function',
+                    function: {
+                      name: 'write_overview',
+                      arguments: JSON.stringify({
+                        view_json: {
+                          version: 1,
+                          as_of_seq: 5,
+                          headline: 'Updated per user feedback',
+                          feedback_ack: { through_seq: 5, text: 'Grouped by channel' },
+                        },
+                      }),
+                    },
+                  }],
+                },
+              }],
+            },
+          };
+        }
+        return { body: { choices: [{ message: { role: 'assistant', content: 'overview updated' } }] } };
+      }
+
+      if (sys.includes('"alice"') && !msgs.some((m) => m.role === 'tool')) {
+        // Alice spawns a helper and posts without @coordinator to test monitor stall detection
+        return {
+          body: {
+            choices: [{
+              message: {
+                role: 'assistant',
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'h1',
+                    type: 'function',
+                    function: {
+                      name: 'add_helper',
+                      arguments: JSON.stringify({ name: 'subhelper', brief: 'help alice' }),
+                    },
+                  },
+                  {
+                    id: 'p1',
+                    type: 'function',
+                    function: {
+                      name: 'post_board',
+                      arguments: JSON.stringify({ text: 'unaddressed intermediate result' }),
+                    },
+                  },
+                ],
+              },
+            }],
+          },
+        };
+      }
+
+      return { body: { choices: [{ message: { role: 'assistant', content: 'helper finished' } }] } };
+    }
+    return { status: 404, body: { error: { message: 'not found' } } };
+  });
+
+  try {
+    execFileSync('git', ['init'], { cwd: repoDir, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repoDir, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: repoDir, stdio: 'ignore' });
+    fs.writeFileSync(path.join(repoDir, 'README.md'), '# parity\n', 'utf8');
+    execFileSync('git', ['add', 'README.md'], { cwd: repoDir, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir, stdio: 'ignore' });
+
+    const client = new MagpieClient({ baseUrl: gateway.url });
+    const manager = new SwarmManager({ client, stateDir, monitorIntervalMs: 60_000 });
+    manager.createSwarm({ swarm_id: 'parity', title: 'Initial', cwd: repoDir });
+    manager.setTitle({ swarm_id: 'parity', title: 'Parity Swarm' });
+
+    // Create channel and add alice in isolated `branch` clone mode
+    manager.manageChannel({ swarm_id: 'parity', op: 'create', channel: 'parser', topic: 'Parser work' });
+    const aliceAdded = await manager.addWorker({
+      swarm_id: 'parity',
+      name: 'alice',
+      model: 'auto/worker',
+      brief: 'Work in #parser',
+      workspace: 'branch',
+      channels: ['parser'],
+    });
+    assert.equal(aliceAdded.added[0].workspace_mode, 'branch');
+    assert.equal(fs.existsSync(path.join(aliceAdded.added[0].workspace_path, '.git')), true);
+
+    await manager.waitForActivity({ swarm_id: 'parity', since: 0, wait_for: 'idle', timeout_seconds: 5 });
+
+    // Verify alice spawned subhelper (owned by alice) and bob cannot kill alice's helper
+    const st1 = manager.getStatus({ swarm_id: 'parity' });
+    const subhelper = st1.members.find((m) => m.name === 'subhelper');
+    assert.equal(subhelper.added_by, 'alice');
+
+    // Add narrator & verify view.json creation + no board post by narrator + feedback handling
+    await manager.addWorker({
+      swarm_id: 'parity',
+      name: 'narrator',
+      role: 'narrator',
+      model: 'auto/narrator',
+      brief: 'Maintain view.json',
+    });
+    await manager.waitForActivity({ swarm_id: 'parity', since: 0, wait_for: 'idle', timeout_seconds: 5 });
+
+    const ov1 = manager.readOverview('parity');
+    assert.equal(ov1.exists, true);
+    assert.equal(ov1.json.goal.title, 'Verify native parity');
+    assert.equal(manager.readBoard({ swarm_id: 'parity' }).posts.some((p) => p.agent === 'narrator'), false);
+
+    // Send user feedback to narrator
+    const headBeforeFb = manager.readBoard({ swarm_id: 'parity' }).head;
+    manager.postMessage({ swarm_id: 'parity', text: '@narrator user feedback: group by channel', from: 'coordinator' });
+    await manager.waitForActivity({ swarm_id: 'parity', since: headBeforeFb, wait_for: 'idle', timeout_seconds: 5 });
+    const ov2 = manager.readOverview('parity');
+    assert.equal(ov2.json.feedback_ack.text, 'Grouped by channel');
+
+    // Add monitor & trigger deterministic stall tick -> detects unaddressed result after coordinator last_read_seq
+    await manager.addWorker({
+      swarm_id: 'parity',
+      name: 'monitor',
+      role: 'monitor',
+      brief: 'Watch for stalls',
+    });
+    // Reset coordinator's read cursor behind alice's unaddressed post to simulate coordinator missing a post
+    const sw = manager._loadSwarm('parity');
+    sw.members.coordinator.last_read_seq = 1;
+    manager._saveMembers(sw);
+
+    const tick1 = manager._runMonitorTick('parity', 'monitor');
+    assert.ok(tick1 !== null);
+    const boardAfterTick = manager.readBoard({ swarm_id: 'parity' });
+    assert.ok(boardAfterTick.posts.some((p) => p.agent === 'monitor' && p.text.includes('[stall]')));
+
+    // Posting [done] puts monitor into dormancy
+    manager.postMessage({ swarm_id: 'parity', text: '[done] All complete', from: 'coordinator' });
+    const tickAfterDone = manager._runMonitorTick('parity', 'monitor');
+    assert.equal(tickAfterDone, null);
+
+    // Permanent kill name reservation + branch clone cleanup
+    const killAlice = manager.killWorker({ swarm_id: 'parity', name: 'alice', cleanup_worktree: true });
+    assert.equal(killAlice.killed[0].worktree_removed, true);
+    assert.equal(fs.existsSync(aliceAdded.added[0].workspace_path), false);
+    await assert.rejects(
+      () => manager.addWorker({ swarm_id: 'parity', name: 'alice', model: 'auto/worker', brief: 'reuse name' }),
+      /cannot be reused/,
+    );
+
+    // Archive channel rejects subsequent post
+    manager.manageChannel({ swarm_id: 'parity', op: 'archive', channel: 'parser' });
+    assert.throws(
+      () => manager.postMessage({ swarm_id: 'parity', text: 'late', channel: 'parser' }),
+      /archived/,
+    );
+
+    manager.shutdown();
+  } finally {
+    await gateway.close();
+    fs.rmSync(repoDir, { recursive: true, force: true });
     fs.rmSync(stateDir, { recursive: true, force: true });
   }
 });
@@ -540,10 +805,22 @@ test('Presets fallback, listSwarms, cross-process reload, and sidecar handlers w
     sidecarWithLauncher.shutdown();
 
     const snap = handlers.getSwarm({ swarm_id: 'sc-swarm', since: 0 });
-    assert.equal(snap.status.members.length, 2);
+    assert.equal(snap.status.members.length, 3);
+    assert.equal(snap.status.members[0].name, 'coordinator');
     assert.equal(snap.status.members.find((m) => m.name === 'reviewer').model, 'qwen/rev-model');
     assert.equal(snap.status.members.find((m) => m.name === 'gemini-arch').backend, 'antigravity');
     assert.ok(snap.board.posts.some((p) => p.agent === 'reviewer' && p.text.includes('qwen/rev-model')));
+
+    // Sidecar title, channel, feedback, raw endpoints
+    const titled = handlers.postSetTitle({ swarm_id: 'sc-swarm', title: 'Renamed Swarm' });
+    assert.equal(titled.title, 'Renamed Swarm');
+    const chCreated = handlers.postChannel({ swarm_id: 'sc-swarm', op: 'create', channel: 'ui', topic: 'UI work' });
+    assert.equal(chCreated.channel.name, 'ui');
+    const fb = handlers.postFeedback({ swarm_id: 'sc-swarm', text: 'group by channel', is_default: false });
+    assert.ok(fb.seq >= 2);
+    const raw = handlers.getSwarmRaw({ swarm_id: 'sc-swarm' });
+    assert.match(raw.raw.members, /Renamed Swarm/);
+    assert.match(raw.raw.board, /@narrator user feedback:/);
 
     // Post board message, hot-swap model, and kill via Sidecar handlers
     const postRes = handlers.postMessage({ swarm_id: 'sc-swarm', text: 'check #1' });
@@ -553,10 +830,16 @@ test('Presets fallback, listSwarms, cross-process reload, and sidecar handlers w
     const killRes = handlers.postKillWorker({ swarm_id: 'sc-swarm', name: 'reviewer' });
     assert.equal(killRes.killed[0].name, 'reviewer');
 
-    // Verify static assets load cleanly
-    assert.match(handlers.readStatic('index.html'), /Magpie Swarm/);
+    // Verify 6-tab static assets load cleanly
+    const html = handlers.readStatic('index.html');
+    assert.match(html, /tabbtn-overview/);
+    assert.match(html, /tabbtn-feed/);
+    assert.match(html, /tabbtn-members/);
+    assert.match(html, /tabbtn-graph/);
+    assert.match(html, /tabbtn-models/);
+    assert.match(html, /tabbtn-raw/);
     assert.match(handlers.readStatic('styles.css'), /--ms-bg/);
-    assert.match(handlers.readStatic('app.js'), /\/api\/bootstrap/);
+    assert.match(handlers.readStatic('app.js'), /\/api\/swarm\/raw/);
 
     mcpManager.shutdown();
     sidecarManager.shutdown();

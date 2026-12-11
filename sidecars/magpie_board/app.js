@@ -13,26 +13,115 @@
     presets: { default_model: '', default_reasoning_effort: '', roles: {} },
     swarms: [],
     selectedSwarmId: '',
-    swarmStatus: null,
-    boardPosts: [],
-    activeTab: 'presets',
+    snapshot: null,
+    rawFiles: { members: '', board: '', view: '' },
+    activeRawKey: 'members',
+    activeTab: 'feed',
+    activeChannel: '',
+    hiddenSenders: new Set(),
+    showKilled: false,
+    replayLive: true,
+    replayIndex: 0,
+    replayPlaying: false,
+    replayTimer: null,
     workspaceUris: [],
     pollTimer: null,
+    highlightSeq: 0,
   };
 
   const els = {
+    swarmHeading: document.getElementById('swarm-heading'),
     gwBadge: document.getElementById('gw-badge'),
     gwAlert: document.getElementById('gw-alert'),
+    swarmSelect: document.getElementById('swarm-select'),
+    btnToggleNewSwarm: document.getElementById('btn-toggle-new-swarm'),
+    newSwarmForm: document.getElementById('new-swarm-form'),
+    newSwarmTitle: document.getElementById('new-swarm-title'),
+    newSwarmCwd: document.getElementById('new-swarm-cwd'),
+    btnCreateSwarm: document.getElementById('btn-create-swarm'),
+    btnCancelSwarm: document.getElementById('btn-cancel-swarm'),
     btnRefresh: document.getElementById('btn-refresh'),
     toast: document.getElementById('toast'),
     tabs: Array.from(document.querySelectorAll('.tab')),
     panels: {
-      presets: document.getElementById('panel-presets'),
-      swarm: document.getElementById('panel-swarm'),
-      board: document.getElementById('panel-board'),
+      overview: document.getElementById('panel-overview'),
+      feed: document.getElementById('panel-feed'),
+      members: document.getElementById('panel-members'),
+      graph: document.getElementById('panel-graph'),
+      models: document.getElementById('panel-models'),
+      raw: document.getElementById('panel-raw'),
     },
-    tabCountWorkers: document.getElementById('tab-count-workers'),
-    tabCountBoard: document.getElementById('tab-count-board'),
+    tabBadgeOverview: document.getElementById('tab-badge-overview'),
+    tabCountFeed: document.getElementById('tab-count-feed'),
+    tabCountMembers: document.getElementById('tab-count-members'),
+
+    // Overview
+    ovStatusRow: document.getElementById('ov-status-row'),
+    ovSystem: document.getElementById('ov-system'),
+    ovGoal: document.getElementById('ov-goal'),
+    ovThreads: document.getElementById('ov-threads'),
+    ovAttention: document.getElementById('ov-attention'),
+    ovWorkstreams: document.getElementById('ov-workstreams'),
+    ovNotes: document.getElementById('ov-notes'),
+    ovFeedbackInput: document.getElementById('ov-feedback-input'),
+    ovFeedbackDefault: document.getElementById('ov-feedback-default'),
+    btnSendFeedback: document.getElementById('btn-send-feedback'),
+
+    // Board
+    fSearch: document.getElementById('f-search'),
+    fToggle: document.getElementById('f-toggle'),
+    filters: document.getElementById('filters'),
+    fAgent: document.getElementById('f-agent'),
+    fMention: document.getElementById('f-mention'),
+    fAutoscroll: document.getElementById('f-autoscroll'),
+    fMemberChips: document.getElementById('f-member-chips'),
+    channelTabs: document.getElementById('channel-tabs'),
+    newChannelForm: document.getElementById('new-channel-form'),
+    newChannelName: document.getElementById('new-channel-name'),
+    newChannelTopic: document.getElementById('new-channel-topic'),
+    btnConfirmChannel: document.getElementById('btn-confirm-channel'),
+    btnCancelChannel: document.getElementById('btn-cancel-channel'),
+    boardFeed: document.getElementById('board-feed'),
+    btnJumpLatest: document.getElementById('btn-jump-latest'),
+    boardChannelSelect: document.getElementById('board-channel-select'),
+    boardInput: document.getElementById('board-input'),
+    btnPostBoard: document.getElementById('btn-post-board'),
+
+    // Members
+    btnToggleAddMember: document.getElementById('btn-toggle-add-member'),
+    showKilledWrap: document.getElementById('show-killed-wrap'),
+    mShowKilled: document.getElementById('m-show-killed'),
+    showKilledLabel: document.getElementById('show-killed-label'),
+    membersSummary: document.getElementById('members-summary'),
+    addMemberDrawer: document.getElementById('add-member-drawer'),
+    roleChips: document.getElementById('role-chips'),
+    addWorkerName: document.getElementById('add-worker-name'),
+    addWorkerRole: document.getElementById('add-worker-role'),
+    addWorkerChannels: document.getElementById('add-worker-channels'),
+    addWorkerModel: document.getElementById('add-worker-model'),
+    addWorkerEffort: document.getElementById('add-worker-effort'),
+    addWorkerMode: document.getElementById('add-worker-mode'),
+    addWorkerWorkspace: document.getElementById('add-worker-workspace'),
+    addWorkerBrief: document.getElementById('add-worker-brief'),
+    btnAddWorker: document.getElementById('btn-add-worker'),
+    btnCancelAddMember: document.getElementById('btn-cancel-add-member'),
+    workersList: document.getElementById('workers-list'),
+
+    // Graph
+    replayStart: document.getElementById('replay-start'),
+    replayBack: document.getElementById('replay-back'),
+    replayPlay: document.getElementById('replay-play'),
+    replayFwd: document.getElementById('replay-fwd'),
+    replaySlider: document.getElementById('replay-slider'),
+    replayLive: document.getElementById('replay-live'),
+    replayLabel: document.getElementById('replay-label'),
+    gHideInactive: document.getElementById('g-hide-inactive'),
+    gExpandAll: document.getElementById('g-expand-all'),
+    replaySpeed: document.getElementById('replay-speed'),
+    graphSvg: document.getElementById('graph-svg'),
+    replayCaption: document.getElementById('replay-caption'),
+
+    // Models
     defaultModel: document.getElementById('default-model'),
     defaultEffort: document.getElementById('default-effort'),
     rolesList: document.getElementById('roles-list'),
@@ -44,29 +133,11 @@
     btnSavePresets: document.getElementById('btn-save-presets'),
     btnSendToChat: document.getElementById('btn-send-to-chat'),
     quotasList: document.getElementById('quotas-list'),
-    quotaSubtitle: document.getElementById('quota-subtitle'),
-    swarmSelect: document.getElementById('swarm-select'),
-    btnToggleNewSwarm: document.getElementById('btn-toggle-new-swarm'),
-    newSwarmForm: document.getElementById('new-swarm-form'),
-    newSwarmTitle: document.getElementById('new-swarm-title'),
-    newSwarmCwd: document.getElementById('new-swarm-cwd'),
-    btnCreateSwarm: document.getElementById('btn-create-swarm'),
-    btnCancelSwarm: document.getElementById('btn-cancel-swarm'),
-    roleChips: document.getElementById('role-chips'),
-    addWorkerName: document.getElementById('add-worker-name'),
-    addWorkerRole: document.getElementById('add-worker-role'),
-    addWorkerModel: document.getElementById('add-worker-model'),
-    addWorkerEffort: document.getElementById('add-worker-effort'),
-    addWorkerMode: document.getElementById('add-worker-mode'),
-    addWorkerWorkspace: document.getElementById('add-worker-workspace'),
-    addWorkerBrief: document.getElementById('add-worker-brief'),
-    btnAddWorker: document.getElementById('btn-add-worker'),
-    workersList: document.getElementById('workers-list'),
-    boardTitle: document.getElementById('board-title'),
-    boardSub: document.getElementById('board-sub'),
-    boardFeed: document.getElementById('board-feed'),
-    boardInput: document.getElementById('board-input'),
-    btnPostBoard: document.getElementById('btn-post-board'),
+
+    // Raw
+    rawBtns: Array.from(document.querySelectorAll('.seg-btn')),
+    btnRawCopy: document.getElementById('btn-raw-copy'),
+    rawContent: document.getElementById('raw-content'),
   };
 
   let toastTimer = null;
@@ -91,9 +162,7 @@
         data = { error: text };
       }
     }
-    if (!res.ok) {
-      throw new Error(data.error || `HTTP ${res.status}`);
-    }
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     return data;
   }
 
@@ -105,9 +174,7 @@
     if (q.balance) return q.balance;
     if (Array.isArray(q.windows) && q.windows.length > 0) {
       const active = q.windows.find((w) => typeof w.remaining === 'number' && !w.aside) || q.windows[0];
-      if (typeof active.remaining === 'number') {
-        return `余 ${Math.round(active.remaining)}%`;
-      }
+      if (typeof active.remaining === 'number') return `余 ${Math.round(active.remaining)}%`;
       if (active.display) return active.display;
     }
     return '';
@@ -121,7 +188,7 @@
     return slash > 0 ? id.slice(0, slash) : (model.owned_by || 'other');
   }
 
-  function populateModelSelect(selectEl, selectedValue, { allowEmpty = true, emptyLabel = '— 未选择（使用默认）—' } = {}) {
+  function populateModelSelect(selectEl, selectedValue, { allowEmpty = true, emptyLabel = '— 跟随默认模型 —' } = {}) {
     selectEl.innerHTML = '';
     if (allowEmpty) {
       const opt = document.createElement('option');
@@ -208,226 +275,17 @@
     const nativeCount = state.models.filter((m) => m.native || String(m.id || '').startsWith('antigravity/')).length;
     const magpieCount = state.models.length - nativeCount;
     if (state.gatewayError) {
-      els.gwBadge.textContent = `网关离线 · ${nativeCount} 原生模型可用`;
+      els.gwBadge.textContent = `网关离线 · ${nativeCount} 原生`;
       els.gwBadge.className = 'badge badge-warn';
       els.gwAlert.textContent = `无法连接本机 Magpie 网关 (${state.gateway}): ${state.gatewayError}（仍可使用 antigravity/* 原生 Gemini）`;
       els.gwAlert.classList.remove('hidden');
     } else {
       const ver = state.hello?.version ? `v${state.hello.version}` : '在线';
-      els.gwBadge.textContent = `Magpie ${ver} · ${magpieCount}+${nativeCount} 模型`;
+      els.gwBadge.textContent = `Magpie ${ver} · ${magpieCount}+${nativeCount}`;
       els.gwBadge.className = 'badge badge-ok';
       els.gwAlert.classList.add('hidden');
     }
-  }
-
-  function renderPresetsTab() {
-    populateModelSelect(els.defaultModel, state.presets.default_model, {
-      allowEmpty: true,
-      emptyLabel: '— 请选择默认 Magpie 模型 —',
-    });
-    populateEffortSelect(els.defaultEffort, state.presets.default_model, state.presets.default_reasoning_effort);
-
-    els.defaultModel.onchange = () => {
-      state.presets.default_model = els.defaultModel.value;
-      populateEffortSelect(els.defaultEffort, state.presets.default_model, state.presets.default_reasoning_effort);
-      state.presets.default_reasoning_effort = els.defaultEffort.value;
-    };
-    els.defaultEffort.onchange = () => {
-      state.presets.default_reasoning_effort = els.defaultEffort.value;
-    };
-
-    els.rolesList.innerHTML = '';
-    const roleNames = Object.keys(state.presets.roles || {});
-    if (roleNames.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'empty';
-      empty.textContent = '暂无角色预设，点击右上角「+ 新增角色」创建。';
-      els.rolesList.appendChild(empty);
-    }
-
-    for (const roleName of roleNames) {
-      const entry = state.presets.roles[roleName];
-      const card = document.createElement('div');
-      card.className = 'role-card';
-
-      const head = document.createElement('div');
-      head.className = 'role-card-head';
-      const title = document.createElement('span');
-      title.className = 'role-name';
-      title.textContent = `@${roleName}`;
-      const delBtn = document.createElement('button');
-      delBtn.type = 'button';
-      delBtn.className = 'btn btn-danger btn-sm';
-      delBtn.textContent = '删除';
-      delBtn.onclick = () => {
-        delete state.presets.roles[roleName];
-        renderPresetsTab();
-        renderRoleChips();
-      };
-      head.append(title, delBtn);
-
-      const row1 = document.createElement('div');
-      row1.className = 'grid-2';
-
-      const modelField = document.createElement('label');
-      modelField.className = 'field';
-      const modelLabel = document.createElement('span');
-      modelLabel.className = 'field-label';
-      modelLabel.textContent = '指定模型';
-      const modelSelect = document.createElement('select');
-      modelSelect.className = 'select';
-      populateModelSelect(modelSelect, entry.model, { allowEmpty: true, emptyLabel: '— 跟随默认模型 —' });
-      modelField.append(modelLabel, modelSelect);
-
-      const effortField = document.createElement('label');
-      effortField.className = 'field';
-      const effortLabel = document.createElement('span');
-      effortLabel.className = 'field-label';
-      effortLabel.textContent = '推理强度';
-      const effortSelect = document.createElement('select');
-      effortSelect.className = 'select';
-      populateEffortSelect(effortSelect, entry.model || state.presets.default_model, entry.reasoning_effort);
-      effortField.append(effortLabel, effortSelect);
-
-      modelSelect.onchange = () => {
-        entry.model = modelSelect.value;
-        populateEffortSelect(effortSelect, entry.model || state.presets.default_model, entry.reasoning_effort);
-        entry.reasoning_effort = effortSelect.value;
-      };
-      effortSelect.onchange = () => {
-        entry.reasoning_effort = effortSelect.value;
-      };
-      row1.append(modelField, effortField);
-
-      const row2 = document.createElement('div');
-      row2.className = 'grid-2';
-
-      const modeField = document.createElement('label');
-      modeField.className = 'field';
-      const modeLabel = document.createElement('span');
-      modeLabel.className = 'field-label';
-      modeLabel.textContent = '权限模式';
-      const modeSelect = document.createElement('select');
-      modeSelect.className = 'select';
-      [
-        ['readonly', 'readonly（只读）'],
-        ['readwrite', 'readwrite（可读写）'],
-      ].forEach(([val, label]) => {
-        const opt = document.createElement('option');
-        opt.value = val;
-        opt.textContent = label;
-        modeSelect.appendChild(opt);
-      });
-      modeSelect.value = entry.mode || 'readonly';
-      modeSelect.onchange = () => {
-        entry.mode = modeSelect.value;
-      };
-      modeField.append(modeLabel, modeSelect);
-
-      const wsField = document.createElement('label');
-      wsField.className = 'field';
-      const wsLabel = document.createElement('span');
-      wsLabel.className = 'field-label';
-      wsLabel.textContent = '工作区隔离';
-      const wsSelect = document.createElement('select');
-      wsSelect.className = 'select';
-      [
-        ['inherit', 'inherit（共享）'],
-        ['worktree', 'worktree（独立分支）'],
-      ].forEach(([val, label]) => {
-        const opt = document.createElement('option');
-        opt.value = val;
-        opt.textContent = label;
-        wsSelect.appendChild(opt);
-      });
-      wsSelect.value = entry.workspace || 'inherit';
-      wsSelect.onchange = () => {
-        entry.workspace = wsSelect.value;
-      };
-      wsField.append(wsLabel, wsSelect);
-
-      row2.append(modeField, wsField);
-      card.append(head, row1, row2);
-      els.rolesList.appendChild(card);
-    }
-
-    renderQuotas();
-  }
-
-  function renderQuotas() {
-    els.quotasList.innerHTML = '';
-    if (state.quotas.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'empty';
-      empty.textContent = '暂无渠道配额数据';
-      els.quotasList.appendChild(empty);
-      return;
-    }
-
-    for (const q of state.quotas) {
-      const item = document.createElement('div');
-      item.className = 'quota-item';
-
-      const top = document.createElement('div');
-      top.className = 'quota-top';
-      const name = document.createElement('span');
-      name.textContent = q.name || q.provider;
-      const badge = document.createElement('span');
-      if (q.error) {
-        badge.className = 'badge badge-err';
-        badge.textContent = '异常';
-      } else if (q.balance) {
-        badge.className = 'badge badge-ok';
-        badge.textContent = q.balance;
-      } else if (Array.isArray(q.windows) && q.windows.length > 0) {
-        const mainWin = q.windows.find((w) => typeof w.remaining === 'number' && !w.aside) || q.windows[0];
-        const rem = typeof mainWin.remaining === 'number' ? Math.round(mainWin.remaining) : null;
-        badge.className = rem === 0 ? 'badge badge-err' : rem !== null && rem < 25 ? 'badge badge-warn' : 'badge badge-ok';
-        badge.textContent = rem !== null ? `余 ${rem}%` : (mainWin.display || '正常');
-      } else {
-        badge.className = 'badge badge-muted';
-        badge.textContent = '未知';
-      }
-      top.append(name, badge);
-
-      const detail = document.createElement('div');
-      detail.className = 'quota-detail';
-      if (q.error) {
-        detail.textContent = q.error;
-      } else if (Array.isArray(q.windows) && q.windows.length > 0) {
-        detail.textContent = q.windows
-          .slice(0, 2)
-          .map((w) => `${w.name}: ${w.display || (typeof w.remaining === 'number' ? `余 ${Math.round(w.remaining)}%` : '')}`)
-          .join(' · ');
-      } else {
-        detail.textContent = q.plan || q.kind || q.provider;
-      }
-
-      item.append(top, detail);
-      els.quotasList.appendChild(item);
-    }
-  }
-
-  function renderRoleChips() {
-    els.roleChips.innerHTML = '';
-    const roles = Object.entries(state.presets.roles || {});
-    for (const [roleName, entry] of roles) {
-      const chip = document.createElement('button');
-      chip.type = 'button';
-      chip.className = 'chip';
-      const m = entry.model || state.presets.default_model || '未配模型';
-      chip.textContent = `${roleName} (${m})`;
-      chip.onclick = () => {
-        els.addWorkerName.value = roleName;
-        els.addWorkerRole.value = roleName;
-        const chosenModel = entry.model || state.presets.default_model || '';
-        els.addWorkerModel.value = chosenModel;
-        populateEffortSelect(els.addWorkerEffort, chosenModel, entry.reasoning_effort || state.presets.default_reasoning_effort);
-        els.addWorkerMode.value = entry.mode || 'readonly';
-        els.addWorkerWorkspace.value = entry.workspace || 'inherit';
-      };
-      els.roleChips.appendChild(chip);
-    }
+    els.swarmHeading.textContent = state.snapshot?.status?.title || 'Magpie Swarm';
   }
 
   function renderSwarmSelector() {
@@ -435,7 +293,7 @@
     if (state.swarms.length === 0) {
       const opt = document.createElement('option');
       opt.value = '';
-      opt.textContent = '— 暂无蜂群会话，点击右侧「+ 新建蜂群」—';
+      opt.textContent = '— 暂无蜂群 —';
       els.swarmSelect.appendChild(opt);
       els.swarmSelect.value = '';
       return;
@@ -443,8 +301,8 @@
     for (const s of state.swarms) {
       const opt = document.createElement('option');
       opt.value = s.swarm_id;
-      const workingText = s.working_count > 0 ? ` · ${s.working_count} 运行中` : '';
-      opt.textContent = `${s.title} (${s.member_count} 人${workingText})`;
+      const w = s.working_count > 0 ? ` · ${s.working_count} 运行中` : '';
+      opt.textContent = `${s.title} (${s.member_count}${w})`;
       els.swarmSelect.appendChild(opt);
     }
     if (!state.selectedSwarmId || !state.swarms.some((s) => s.swarm_id === state.selectedSwarmId)) {
@@ -453,15 +311,513 @@
     els.swarmSelect.value = state.selectedSwarmId;
   }
 
-  function renderWorkers() {
-    els.workersList.innerHTML = '';
-    const members = state.swarmStatus?.members || [];
-    if (members.length > 0) {
-      els.tabCountWorkers.textContent = String(members.length);
-      els.tabCountWorkers.classList.remove('hidden');
-    } else {
-      els.tabCountWorkers.classList.add('hidden');
+  function appendSeqPill(container, seq) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'seq-pill';
+    btn.textContent = `#${seq}`;
+    btn.title = `跳转到 #${seq}`;
+    btn.onclick = () => jumpToSeq(seq);
+    container.appendChild(btn);
+  }
+
+  function jumpToSeq(seq) {
+    state.highlightSeq = seq;
+    state.activeChannel = '';
+    switchTab('feed');
+    renderBoard();
+    const target = els.boardFeed.querySelector(`[data-seq="${seq}"]`);
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
+  }
+
+  function renderOverview() {
+    const snap = state.snapshot;
+    els.ovStatusRow.innerHTML = '';
+    els.ovSystem.innerHTML = '';
+    els.ovGoal.innerHTML = '';
+    els.ovThreads.innerHTML = '';
+    els.ovAttention.innerHTML = '';
+    els.ovWorkstreams.innerHTML = '';
+    els.ovNotes.innerHTML = '';
+
+    if (!snap) {
+      els.ovStatusRow.textContent = '请先创建或选择一个蜂群会话。';
+      els.ovSystem.classList.add('hidden');
+      els.ovGoal.classList.add('hidden');
+      els.tabBadgeOverview.classList.add('hidden');
+      return;
+    }
+
+    const narrState = snap.narratorState || 'absent';
+    const left = document.createElement('span');
+    left.textContent = snap.narrator ? `Narrator (${snap.narrator.name})` : 'Narrator 未启动';
+    const badge = document.createElement('span');
+    badge.className =
+      narrState === 'updating' ? 'badge badge-warn' : narrState === 'watching' ? 'badge badge-ok' : 'badge badge-muted';
+    badge.textContent = narrState;
+    const right = document.createElement('span');
+    const viewJson = snap.overview?.json;
+    right.textContent = viewJson?.as_of_seq ? `已读 #${viewJson.as_of_seq}` : `Board #${snap.status.head}`;
+    els.ovStatusRow.append(left, badge, right);
+
+    // System attention (error / quota / stuck)
+    const sysItems = snap.system_attention || [];
+    if (sysItems.length > 0) {
+      els.ovSystem.classList.remove('hidden');
+      for (const item of sysItems) {
+        const box = document.createElement('div');
+        box.className = 'alert alert-error';
+        box.textContent = `[${item.kind}] ${item.member}: ${item.text}`;
+        els.ovSystem.appendChild(box);
+      }
+    } else {
+      els.ovSystem.classList.add('hidden');
+    }
+
+    const attItems = Array.isArray(viewJson?.attention) ? viewJson.attention : [];
+    const badgeTotal = sysItems.length + attItems.length;
+    if (badgeTotal > 0) {
+      els.tabBadgeOverview.textContent = String(badgeTotal);
+      els.tabBadgeOverview.classList.remove('hidden');
+    } else {
+      els.tabBadgeOverview.classList.add('hidden');
+    }
+
+    if (!viewJson) {
+      els.ovGoal.classList.remove('hidden');
+      const title = document.createElement('div');
+      title.className = 'card-title';
+      title.textContent = snap.status.title || '尚无 Narrator Overview (view.json)';
+      const sub = document.createElement('p');
+      sub.className = 'card-sub';
+      sub.textContent = snap.narrator
+        ? 'Narrator 正在读取消息板并生成 view.json…'
+        : '在「成员」页签添加一个 role=narrator 的成员，即可自动生成结构化总览。';
+      els.ovGoal.append(title, sub);
+      return;
+    }
+
+    els.ovGoal.classList.remove('hidden');
+    const goalHead = document.createElement('div');
+    goalHead.className = 'card-head';
+    const goalLeft = document.createElement('div');
+    const gTitle = document.createElement('h2');
+    gTitle.className = 'card-title';
+    gTitle.textContent = viewJson.goal?.title || viewJson.headline || snap.status.title;
+    const gLine = document.createElement('p');
+    gLine.className = 'card-sub';
+    gLine.textContent = viewJson.goal?.line || viewJson.running_summary || '';
+    goalLeft.append(gTitle, gLine);
+    goalHead.appendChild(goalLeft);
+    if (viewJson.phase?.label) {
+      const pBadge = document.createElement('span');
+      pBadge.className = 'badge badge-muted';
+      pBadge.textContent = viewJson.phase.total
+        ? `${viewJson.phase.label} (${viewJson.phase.index}/${viewJson.phase.total})`
+        : viewJson.phase.label;
+      goalHead.appendChild(pBadge);
+    }
+    els.ovGoal.appendChild(goalHead);
+
+    if (viewJson.running_summary && viewJson.goal?.line) {
+      const runSum = document.createElement('div');
+      runSum.className = 'hint';
+      runSum.textContent = viewJson.running_summary;
+      els.ovGoal.appendChild(runSum);
+    }
+    if (viewJson.feedback_ack?.text) {
+      const ack = document.createElement('div');
+      ack.className = 'hint';
+      ack.textContent = `Feedback ack (#${viewJson.feedback_ack.through_seq || '?'}): ${viewJson.feedback_ack.text}`;
+      els.ovGoal.appendChild(ack);
+    }
+
+    // Threads
+    for (const th of Array.isArray(viewJson.threads) ? viewJson.threads : []) {
+      const card = document.createElement('div');
+      card.className = 'card';
+      const thTitle = document.createElement('div');
+      thTitle.className = 'card-title';
+      thTitle.textContent = th.title || th.id;
+      const thNow = document.createElement('div');
+      thNow.className = 'card-sub';
+      thNow.textContent = th.now || th.goal || '';
+      card.append(thTitle, thNow);
+      els.ovThreads.appendChild(card);
+    }
+
+    // Attention
+    for (const att of attItems) {
+      const card = document.createElement('div');
+      card.className = 'card';
+      const head = document.createElement('div');
+      head.className = 'card-head';
+      const t = document.createElement('span');
+      t.className = 'card-title';
+      t.textContent = att.short?.title || att.title || att.id;
+      const b = document.createElement('span');
+      b.className = att.severity === 'high' ? 'badge badge-err' : 'badge badge-warn';
+      b.textContent = `${att.kind || 'fyi'} · ${att.severity || 'med'}`;
+      head.append(t, b);
+      const why = document.createElement('div');
+      why.className = 'card-sub';
+      why.textContent = att.short?.line || att.why || '';
+      card.append(head, why);
+      if (Array.isArray(att.refs) && att.refs.length > 0) {
+        const refs = document.createElement('div');
+        refs.className = 'action-bar';
+        for (const r of att.refs) {
+          if (r.seq) appendSeqPill(refs, r.seq);
+          else if (r.member) {
+            const s = document.createElement('span');
+            s.className = 'badge badge-muted';
+            s.textContent = `@${r.member}`;
+            refs.appendChild(s);
+          }
+        }
+        card.appendChild(refs);
+      }
+      els.ovAttention.appendChild(card);
+    }
+
+    // Workstreams
+    for (const ws of Array.isArray(viewJson.workstreams) ? viewJson.workstreams : []) {
+      const card = document.createElement('div');
+      card.className = 'card';
+      const head = document.createElement('div');
+      head.className = 'card-head';
+      const t = document.createElement('span');
+      t.className = 'card-title';
+      t.textContent = ws.short?.title || ws.title || ws.id;
+      const b = document.createElement('span');
+      b.className = ws.state === 'done' ? 'badge badge-ok' : ws.state === 'failed' ? 'badge badge-err' : 'badge badge-muted';
+      b.textContent = ws.state || 'active';
+      head.append(t, b);
+      card.appendChild(head);
+
+      if (ws.progress && typeof ws.progress.total === 'number' && ws.progress.total > 0) {
+        const bar = document.createElement('div');
+        bar.className = 'progress-bar';
+        const fill = document.createElement('div');
+        fill.className = 'progress-fill';
+        fill.style.width = `${Math.min(100, Math.round((ws.progress.done / ws.progress.total) * 100))}%`;
+        bar.appendChild(fill);
+        card.appendChild(bar);
+      }
+
+      const note = document.createElement('div');
+      note.className = 'card-sub';
+      const owners = Array.isArray(ws.owners) && ws.owners.length ? `[${ws.owners.join(', ')}] ` : '';
+      note.textContent = `${owners}${ws.short?.line || ws.note || ''}`;
+      card.appendChild(note);
+      if (Array.isArray(ws.refs) && ws.refs.some((r) => r.seq)) {
+        const refs = document.createElement('div');
+        refs.className = 'action-bar';
+        for (const r of ws.refs) {
+          if (r.seq) appendSeqPill(refs, r.seq);
+        }
+        card.appendChild(refs);
+      }
+      els.ovWorkstreams.appendChild(card);
+    }
+
+    // Milestones & Risks
+    for (const [label, list] of [['Milestones', viewJson.milestones], ['Risks', viewJson.risks]]) {
+      if (!Array.isArray(list) || list.length === 0) continue;
+      const card = document.createElement('div');
+      card.className = 'card';
+      const h = document.createElement('div');
+      h.className = 'card-title';
+      h.textContent = label;
+      card.appendChild(h);
+      for (const item of list) {
+        const row = document.createElement('div');
+        row.className = 'card-sub';
+        row.textContent = `• ${item.text || ''}`;
+        card.appendChild(row);
+      }
+      els.ovNotes.appendChild(card);
+    }
+  }
+
+  function renderRichPostText(container, text, { collapse = true } = {}) {
+    const str = String(text || '');
+    const truncated = collapse && str.length > 420;
+    const visible = truncated ? str.slice(0, 420) + '…' : str;
+    const tokenRe = /(@#[a-z0-9_-]+|@[a-z0-9_-]+|#\d+)/gi;
+    let last = 0;
+    let m;
+    while ((m = tokenRe.exec(visible)) !== null) {
+      if (m.index > last) {
+        container.appendChild(document.createTextNode(visible.slice(last, m.index)));
+      }
+      const tok = m[1];
+      if (/^#\d+$/.test(tok)) {
+        appendSeqPill(container, Number.parseInt(tok.slice(1), 10));
+      } else {
+        const span = document.createElement('span');
+        span.className = 'mention';
+        span.textContent = tok;
+        container.appendChild(span);
+      }
+      last = m.index + tok.length;
+    }
+    if (last < visible.length) {
+      container.appendChild(document.createTextNode(visible.slice(last)));
+    }
+    if (truncated) {
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'seq-pill';
+      more.textContent = '展开全文';
+      more.onclick = () => {
+        container.innerHTML = '';
+        renderRichPostText(container, str, { collapse: false });
+      };
+      container.appendChild(document.createTextNode(' '));
+      container.appendChild(more);
+    }
+  }
+
+  function renderChannelControls() {
+    const channels = state.snapshot?.channels || [];
+    els.channelTabs.innerHTML = '';
+
+    const allBtn = document.createElement('button');
+    allBtn.type = 'button';
+    allBtn.className = `ch-tab${state.activeChannel === '' ? ' active' : ''}`;
+    allBtn.textContent = '全部';
+    allBtn.onclick = () => {
+      state.activeChannel = '';
+      renderChannelControls();
+      renderBoard();
+    };
+    els.channelTabs.appendChild(allBtn);
+
+    const chNames = ['main', ...channels.filter((c) => !c.archived).map((c) => c.name)];
+    for (const ch of chNames) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `ch-tab${state.activeChannel === ch ? ' active' : ''}`;
+      btn.textContent = `#${ch}`;
+      btn.onclick = () => {
+        state.activeChannel = ch;
+        renderChannelControls();
+        renderBoard();
+      };
+      els.channelTabs.appendChild(btn);
+    }
+
+    if (state.selectedSwarmId) {
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'ch-tab';
+      addBtn.textContent = '+ 频道';
+      addBtn.onclick = () => els.newChannelForm.classList.toggle('hidden');
+      els.channelTabs.appendChild(addBtn);
+    }
+
+    const prevTarget = els.boardChannelSelect.value;
+    els.boardChannelSelect.innerHTML = '';
+    for (const ch of chNames) {
+      const opt = document.createElement('option');
+      opt.value = ch;
+      opt.textContent = `#${ch}`;
+      els.boardChannelSelect.appendChild(opt);
+    }
+    if (prevTarget && chNames.includes(prevTarget)) {
+      els.boardChannelSelect.value = prevTarget;
+    } else if (state.activeChannel && chNames.includes(state.activeChannel)) {
+      els.boardChannelSelect.value = state.activeChannel;
+    } else {
+      els.boardChannelSelect.value = 'main';
+    }
+  }
+
+  function renderFilterControls() {
+    const members = state.snapshot?.status?.members || [];
+    const prevA = els.fAgent.value;
+    const prevM = els.fMention.value;
+    els.fAgent.innerHTML = '<option value="">发送者：全部</option>';
+    els.fMention.innerHTML = '<option value="">接收者：全部</option>';
+    els.fMemberChips.innerHTML = '';
+
+    for (const m of members) {
+      const oa = document.createElement('option');
+      oa.value = m.name;
+      oa.textContent = `来自 ${m.name}`;
+      els.fAgent.appendChild(oa);
+
+      const om = document.createElement('option');
+      om.value = m.name;
+      om.textContent = `提及 @${m.name}`;
+      els.fMention.appendChild(om);
+
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `chip${state.hiddenSenders.has(m.name) ? ' off' : ''}`;
+      chip.textContent = m.name;
+      chip.onclick = () => {
+        if (state.hiddenSenders.has(m.name)) state.hiddenSenders.delete(m.name);
+        else state.hiddenSenders.add(m.name);
+        renderFilterControls();
+        renderBoard();
+      };
+      els.fMemberChips.appendChild(chip);
+    }
+    els.fAgent.value = prevA;
+    els.fMention.value = prevM;
+  }
+
+  function renderBoard() {
+    const posts = state.snapshot?.board?.posts || [];
+    if (posts.length > 0) {
+      els.tabCountFeed.textContent = String(posts.length);
+      els.tabCountFeed.classList.remove('hidden');
+    } else {
+      els.tabCountFeed.classList.add('hidden');
+    }
+
+    const q = els.fSearch.value.trim().toLowerCase();
+    const agentFilter = els.fAgent.value;
+    const mentionFilter = els.fMention.value;
+
+    const filtered = posts.filter((p) => {
+      if (state.hiddenSenders.has(p.agent)) return false;
+      const ch = p.channel || 'main';
+      if (state.activeChannel && ch !== state.activeChannel) return false;
+      if (agentFilter && p.agent !== agentFilter) return false;
+      if (mentionFilter && !String(p.text || '').toLowerCase().includes(`@${mentionFilter.toLowerCase()}`)) return false;
+      if (q) {
+        const hay = `#${p.seq} ${p.agent} ${ch} ${p.text}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    els.boardFeed.innerHTML = '';
+    if (filtered.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = state.selectedSwarmId ? '暂无匹配的消息。' : '请先创建或选择一个蜂群。';
+      els.boardFeed.appendChild(empty);
+      return;
+    }
+
+    let lastSender = null;
+    let lastTimeMs = 0;
+    let currentGroup = null;
+
+    for (const post of filtered) {
+      if (post.control) {
+        lastSender = null;
+        const ctrl = document.createElement('div');
+        ctrl.className = 'msg-control';
+        ctrl.dataset.seq = String(post.seq);
+        ctrl.textContent = `#${post.seq} ${post.agent}: ${post.text}`;
+        els.boardFeed.appendChild(ctrl);
+        continue;
+      }
+
+      const timeMs = post.time ? new Date(post.time).getTime() : 0;
+      const grouped = lastSender === post.agent && timeMs - lastTimeMs < 10 * 60 * 1000 && currentGroup;
+      if (!grouped) {
+        currentGroup = document.createElement('div');
+        currentGroup.className = 'msg-group';
+        if (state.highlightSeq && state.highlightSeq === post.seq) {
+          currentGroup.classList.add('highlight');
+        }
+        const head = document.createElement('div');
+        head.className = 'msg-head';
+        const left = document.createElement('div');
+        left.className = 'msg-left';
+        const author = document.createElement('span');
+        author.className = 'msg-author';
+        author.textContent = post.agent;
+        left.appendChild(author);
+
+        if (post.channel && post.channel !== 'main') {
+          const chTag = document.createElement('span');
+          chTag.className = 'badge badge-muted';
+          chTag.textContent = `#${post.channel}`;
+          left.appendChild(chTag);
+        }
+
+        const timeEl = document.createElement('span');
+        timeEl.className = 'msg-time';
+        timeEl.title = `#${post.seq} · ${post.time || ''}`;
+        timeEl.textContent = `#${post.seq} · ${post.time ? new Date(post.time).toLocaleTimeString() : ''}`;
+        head.append(left, timeEl);
+        currentGroup.appendChild(head);
+        els.boardFeed.appendChild(currentGroup);
+      }
+
+      currentGroup.dataset.seq = String(post.seq);
+      const body = document.createElement('pre');
+      body.className = 'msg-body';
+      body.dataset.seq = String(post.seq);
+      renderRichPostText(body, post.text);
+      currentGroup.appendChild(body);
+
+      lastSender = post.agent;
+      lastTimeMs = timeMs;
+    }
+
+    if (els.fAutoscroll.checked) {
+      els.boardFeed.scrollTop = els.boardFeed.scrollHeight;
+      els.btnJumpLatest.classList.add('hidden');
+    }
+  }
+
+  function renderRoleChips() {
+    els.roleChips.innerHTML = '';
+    for (const [roleName, entry] of Object.entries(state.presets.roles || {})) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'chip';
+      const m = entry.model || state.presets.default_model || '继承默认';
+      chip.textContent = `${roleName} (${m})`;
+      chip.onclick = () => {
+        els.addWorkerName.value = roleName;
+        els.addWorkerRole.value = ['worker', 'verifier', 'narrator', 'monitor'].includes(roleName)
+          ? roleName
+          : 'worker';
+        const chosenModel = entry.model || state.presets.default_model || '';
+        els.addWorkerModel.value = chosenModel;
+        populateEffortSelect(els.addWorkerEffort, chosenModel, entry.reasoning_effort || state.presets.default_reasoning_effort);
+        els.addWorkerMode.value = entry.mode || 'readwrite';
+        els.addWorkerWorkspace.value = entry.workspace === 'worktree' ? 'share' : (entry.workspace || 'inherit');
+      };
+      els.roleChips.appendChild(chip);
+    }
+  }
+
+  function renderMembers() {
+    els.workersList.innerHTML = '';
+    const members = state.snapshot?.status?.members || [];
+    const killedMembers = members.filter((m) => m.killed);
+    const liveMembers = members.filter((m) => !m.killed);
+
+    if (liveMembers.length > 0) {
+      els.tabCountMembers.textContent = String(liveMembers.length);
+      els.tabCountMembers.classList.remove('hidden');
+    } else {
+      els.tabCountMembers.classList.add('hidden');
+    }
+
+    if (killedMembers.length > 0) {
+      els.showKilledWrap.classList.remove('hidden');
+      els.showKilledLabel.textContent = `显示已终止 (${killedMembers.length})`;
+    } else {
+      els.showKilledWrap.classList.add('hidden');
+    }
+
+    const visible = state.showKilled ? members : liveMembers;
+    els.membersSummary.textContent = state.snapshot
+      ? `活跃 ${state.snapshot.status.working_count} · 在线 ${liveMembers.length}`
+      : '';
 
     if (!state.selectedSwarmId) {
       const empty = document.createElement('div');
@@ -470,21 +826,20 @@
       els.workersList.appendChild(empty);
       return;
     }
-    if (members.length === 0) {
+    if (visible.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'empty';
-      empty.textContent = '该蜂群还没有 Worker，请在上方添加并启动。';
+      empty.textContent = '暂无成员，点击「+ 添加成员」启动 Worker、Narrator 或 Monitor。';
       els.workersList.appendChild(empty);
       return;
     }
 
-    for (const m of members) {
+    for (const m of visible) {
       const card = document.createElement('div');
-      card.className = 'worker-card';
+      card.className = `worker-card${m.killed ? ' killed' : ''}`;
 
       const head = document.createElement('div');
       head.className = 'worker-head';
-
       const left = document.createElement('div');
       left.className = 'title-wrap';
       const dot = document.createElement('span');
@@ -492,11 +847,14 @@
       const name = document.createElement('span');
       name.className = 'worker-name';
       name.textContent = m.name;
+      const roleBadge = document.createElement('span');
+      roleBadge.className = 'badge badge-muted';
+      roleBadge.textContent = m.role;
       const stateBadge = document.createElement('span');
       stateBadge.className =
-        m.state === 'error' ? 'badge badge-err' : m.state === 'working' ? 'badge badge-warn' : 'badge badge-muted';
-      stateBadge.textContent = m.state;
-      left.append(dot, name, stateBadge);
+        m.state === 'error' ? 'badge badge-err' : m.state === 'working' ? 'badge badge-ok' : 'badge badge-muted';
+      stateBadge.textContent = m.activity ? `${m.state}: ${m.activity}` : m.state;
+      left.append(dot, name, roleBadge, stateBadge);
 
       const right = document.createElement('div');
       right.className = 'action-bar';
@@ -509,11 +867,11 @@
         openBtn.onclick = () => window.sidecar.ui.toggleConversation(m.conversation_id);
         right.appendChild(openBtn);
       }
-      if (m.state !== 'killed') {
+      if (!m.killed && m.role !== 'coordinator') {
         const killBtn = document.createElement('button');
         killBtn.type = 'button';
         killBtn.className = 'btn btn-danger btn-sm';
-        killBtn.textContent = m.workspace_mode === 'worktree' ? 'Kill + 清理 Worktree' : 'Kill';
+        killBtn.textContent = m.workspace_mode !== 'inherit' ? 'Kill + 清理' : 'Kill';
         killBtn.onclick = async () => {
           try {
             await apiJson('/api/swarms/kill', {
@@ -521,7 +879,7 @@
               body: JSON.stringify({
                 swarm_id: state.selectedSwarmId,
                 name: m.name,
-                cleanup_worktree: m.workspace_mode === 'worktree',
+                cleanup_worktree: m.workspace_mode !== 'inherit',
               }),
             });
             showToast(`已终止 ${m.name}`);
@@ -536,23 +894,22 @@
 
       const meta = document.createElement('div');
       meta.className = 'worker-meta';
-      const routeText = m.route?.served || m.route?.model || '—';
-      const tokens = m.usage?.total_tokens || 0;
+      const chs = Array.isArray(m.channels) && m.channels.length ? m.channels.join(',') : 'main';
       const parts = [
         `模型: ${m.model}`,
-        `角色: ${m.role}`,
-        `权限: ${m.mode}`,
         `工作区: ${m.workspace_mode}`,
-        `步数: ${m.steps} / 工具: ${m.tool_calls}`,
-        `Tokens: ${tokens}`,
-        `实际路由: ${routeText}`,
+        `频道: ${chs}`,
+        `步数: ${m.steps}`,
+        `发言: ${m.posts_count}`,
+        `未读: ${m.unread}`,
+        `Tokens: ${m.usage?.total_tokens || 0}`,
       ];
+      if (m.route?.served || m.route?.model) parts.push(`路由: ${m.route.served || m.route.model}`);
       for (const p of parts) {
         const span = document.createElement('span');
         span.textContent = p;
         meta.appendChild(span);
       }
-
       card.append(head, meta);
 
       if (m.last_error) {
@@ -562,7 +919,7 @@
         card.appendChild(errBox);
       }
 
-      if (!isNativeWorker && m.state !== 'killed' && m.state !== 'working') {
+      if (!isNativeWorker && m.backend !== 'coordinator' && m.backend !== 'monitor' && !m.killed && m.state !== 'working') {
         const swap = document.createElement('div');
         swap.className = 'worker-swap';
         const swapSelect = document.createElement('select');
@@ -600,89 +957,324 @@
     }
   }
 
-  function appendHighlightedText(container, text) {
-    const str = String(text || '');
-    const re = /(@[a-z0-9_-]+)/gi;
-    let lastIdx = 0;
-    let match;
-    while ((match = re.exec(str)) !== null) {
-      if (match.index > lastIdx) {
-        container.appendChild(document.createTextNode(str.slice(lastIdx, match.index)));
-      }
-      const span = document.createElement('span');
-      span.className = 'mention';
-      span.textContent = match[1];
-      container.appendChild(span);
-      lastIdx = match.index + match[1].length;
+  function renderGraph() {
+    const svg = els.graphSvg;
+    svg.innerHTML = '';
+    const snap = state.snapshot;
+    if (!snap) return;
+
+    const allPosts = (snap.board?.posts || []).filter((p) => !p.control);
+    const maxIdx = allPosts.length;
+    els.replaySlider.max = String(maxIdx);
+    if (state.replayLive) {
+      state.replayIndex = maxIdx;
+    } else if (state.replayIndex > maxIdx) {
+      state.replayIndex = maxIdx;
     }
-    if (lastIdx < str.length) {
-      container.appendChild(document.createTextNode(str.slice(lastIdx)));
+    els.replaySlider.value = String(state.replayIndex);
+    els.replayLive.className = `btn btn-sm ${state.replayLive ? 'btn-primary' : 'btn-ghost'}`;
+
+    const slicedPosts = allPosts.slice(0, state.replayIndex);
+    if (state.replayLive || state.replayIndex === 0) {
+      els.replayLabel.textContent = `Live · ${maxIdx} 条消息`;
+      els.replayCaption.classList.add('hidden');
+    } else {
+      const cur = slicedPosts[slicedPosts.length - 1];
+      els.replayLabel.textContent = `回放 ${state.replayIndex}/${maxIdx}`;
+      els.replayCaption.textContent = cur ? `#${cur.seq} ${cur.agent}: ${String(cur.text || '').slice(0, 140)}` : '';
+      els.replayCaption.classList.remove('hidden');
+    }
+
+    const activeAgents = new Set(slicedPosts.map((p) => p.agent));
+    let members = snap.status.members || [];
+    if (els.gHideInactive.checked) {
+      members = members.filter((m) => !m.killed && activeAgents.has(m.name));
+    }
+    if (members.length === 0) return;
+
+    const W = 680;
+    const H = 340;
+    const cx = W / 2;
+    const cy = H / 2;
+    const rx = Math.min(240, 120 + members.length * 16);
+    const ry = Math.min(125, 70 + members.length * 10);
+
+    const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+    const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
+    marker.setAttribute('id', 'arrow');
+    marker.setAttribute('viewBox', '0 0 10 10');
+    marker.setAttribute('refX', '9');
+    marker.setAttribute('refY', '5');
+    marker.setAttribute('markerWidth', '6');
+    marker.setAttribute('markerHeight', '6');
+    marker.setAttribute('orient', 'auto-start-reverse');
+    const arrowPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    arrowPath.setAttribute('d', 'M 0 1 L 10 5 L 0 9 z');
+    arrowPath.setAttribute('fill', 'currentColor');
+    marker.appendChild(arrowPath);
+    defs.appendChild(marker);
+    svg.appendChild(defs);
+
+    const coords = new Map();
+    members.forEach((m, idx) => {
+      const angle = (Math.PI * 2 * idx) / members.length - Math.PI / 2;
+      coords.set(m.name, {
+        x: members.length === 1 ? cx : cx + Math.cos(angle) * rx,
+        y: members.length === 1 ? cy : cy + Math.sin(angle) * ry,
+        member: m,
+      });
+    });
+
+    // Compute edges up to slicedPosts
+    const rosterSet = new Set(members.map((m) => m.name));
+    const edgeCounts = new Map();
+    for (const p of slicedPosts) {
+      if (!rosterSet.has(p.agent)) continue;
+      const lower = String(p.text || '').toLowerCase();
+      const hasAll = /(?:^|[\s(])@all(?![a-z0-9_-])/i.test(lower);
+      for (const target of rosterSet) {
+        if (target === p.agent) continue;
+        const directRe = new RegExp(`(?:^|[\\s(])@${target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9_-])`, 'i');
+        if (directRe.test(lower)) {
+          const k = `${p.agent}->${target}:0`;
+          edgeCounts.set(k, { from: p.agent, to: target, viaAll: false, count: (edgeCounts.get(k)?.count || 0) + 1 });
+        } else if (hasAll && els.gExpandAll.checked) {
+          const k = `${p.agent}->${target}:1`;
+          edgeCounts.set(k, { from: p.agent, to: target, viaAll: true, count: (edgeCounts.get(k)?.count || 0) + 1 });
+        }
+      }
+    }
+
+    for (const e of edgeCounts.values()) {
+      const a = coords.get(e.from);
+      const b = coords.get(e.to);
+      if (!a || !b) continue;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const pad = 26;
+      const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      line.setAttribute('x1', String(a.x + (dx / dist) * pad));
+      line.setAttribute('y1', String(a.y + (dy / dist) * pad));
+      line.setAttribute('x2', String(b.x - (dx / dist) * pad));
+      line.setAttribute('y2', String(b.y - (dy / dist) * pad));
+      line.setAttribute('stroke', 'currentColor');
+      line.setAttribute('stroke-opacity', e.viaAll ? '0.3' : '0.65');
+      line.setAttribute('stroke-width', String(Math.min(4, 1 + e.count * 0.6)));
+      if (e.viaAll) line.setAttribute('stroke-dasharray', '4 3');
+      line.setAttribute('marker-end', 'url(#arrow)');
+      svg.appendChild(line);
+    }
+
+    for (const [name, pos] of coords.entries()) {
+      const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      const w = Math.max(74, name.length * 7.5 + 28);
+      rect.setAttribute('x', String(pos.x - w / 2));
+      rect.setAttribute('y', String(pos.y - 13));
+      rect.setAttribute('width', String(w));
+      rect.setAttribute('height', '26');
+      rect.setAttribute('rx', '13');
+      rect.setAttribute('fill', 'var(--ms-card)');
+      rect.setAttribute('stroke', pos.member.state === 'working' ? 'var(--ms-primary)' : 'var(--ms-border)');
+      rect.setAttribute('stroke-width', pos.member.state === 'working' ? '2' : '1');
+
+      const txt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      txt.setAttribute('x', String(pos.x));
+      txt.setAttribute('y', String(pos.y + 4));
+      txt.setAttribute('text-anchor', 'middle');
+      txt.setAttribute('font-size', '11');
+      txt.setAttribute('font-family', 'var(--ms-mono)');
+      txt.setAttribute('fill', 'var(--ms-fg)');
+      txt.textContent = name;
+      g.append(rect, txt);
+      svg.appendChild(g);
     }
   }
 
-  function renderBoard() {
-    const posts = state.boardPosts || [];
-    if (posts.length > 0) {
-      els.tabCountBoard.textContent = String(posts.length);
-      els.tabCountBoard.classList.remove('hidden');
-    } else {
-      els.tabCountBoard.classList.add('hidden');
+  function renderModelsTab() {
+    populateModelSelect(els.defaultModel, state.presets.default_model, {
+      allowEmpty: true,
+      emptyLabel: '— 请选择默认模型 —',
+    });
+    populateEffortSelect(els.defaultEffort, state.presets.default_model, state.presets.default_reasoning_effort);
+
+    els.defaultModel.onchange = () => {
+      state.presets.default_model = els.defaultModel.value;
+      populateEffortSelect(els.defaultEffort, state.presets.default_model, state.presets.default_reasoning_effort);
+      state.presets.default_reasoning_effort = els.defaultEffort.value;
+    };
+    els.defaultEffort.onchange = () => {
+      state.presets.default_reasoning_effort = els.defaultEffort.value;
+    };
+
+    els.rolesList.innerHTML = '';
+    for (const [roleName, entry] of Object.entries(state.presets.roles || {})) {
+      const card = document.createElement('div');
+      card.className = 'role-card';
+
+      const head = document.createElement('div');
+      head.className = 'role-card-head';
+      const title = document.createElement('span');
+      title.className = 'role-name';
+      title.textContent = `@${roleName}`;
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn btn-danger btn-sm';
+      delBtn.textContent = '删除';
+      delBtn.onclick = () => {
+        delete state.presets.roles[roleName];
+        renderModelsTab();
+        renderRoleChips();
+      };
+      head.append(title, delBtn);
+
+      const row1 = document.createElement('div');
+      row1.className = 'grid-2';
+      const mf = document.createElement('label');
+      mf.className = 'field';
+      mf.innerHTML = '<span class="field-label">模型</span>';
+      const ms = document.createElement('select');
+      ms.className = 'select';
+      populateModelSelect(ms, entry.model, { allowEmpty: true });
+      mf.appendChild(ms);
+
+      const ef = document.createElement('label');
+      ef.className = 'field';
+      ef.innerHTML = '<span class="field-label">推理强度</span>';
+      const es = document.createElement('select');
+      es.className = 'select';
+      populateEffortSelect(es, entry.model || state.presets.default_model, entry.reasoning_effort);
+      ef.appendChild(es);
+
+      ms.onchange = () => {
+        entry.model = ms.value;
+        populateEffortSelect(es, entry.model || state.presets.default_model, entry.reasoning_effort);
+        entry.reasoning_effort = es.value;
+      };
+      es.onchange = () => {
+        entry.reasoning_effort = es.value;
+      };
+      row1.append(mf, ef);
+
+      const row2 = document.createElement('div');
+      row2.className = 'grid-2';
+      const modF = document.createElement('label');
+      modF.className = 'field';
+      modF.innerHTML = '<span class="field-label">权限模式</span>';
+      const modS = document.createElement('select');
+      modS.className = 'select';
+      [['readwrite', 'readwrite（可读写）'], ['readonly', 'readonly（只读）']].forEach(([v, t]) => {
+        const o = document.createElement('option');
+        o.value = v;
+        o.textContent = t;
+        modS.appendChild(o);
+      });
+      modS.value = entry.mode || 'readwrite';
+      modS.onchange = () => { entry.mode = modS.value; };
+      modF.appendChild(modS);
+
+      const wsF = document.createElement('label');
+      wsF.className = 'field';
+      wsF.innerHTML = '<span class="field-label">工作区模式</span>';
+      const wsS = document.createElement('select');
+      wsS.className = 'select';
+      [['inherit', 'inherit（共享）'], ['share', 'share（Worktree）'], ['branch', 'branch（独立 Clone）']].forEach(([v, t]) => {
+        const o = document.createElement('option');
+        o.value = v;
+        o.textContent = t;
+        wsS.appendChild(o);
+      });
+      wsS.value = entry.workspace === 'worktree' ? 'share' : (entry.workspace || 'inherit');
+      wsS.onchange = () => { entry.workspace = wsS.value; };
+      wsF.appendChild(wsS);
+
+      row2.append(modF, wsF);
+      card.append(head, row1, row2);
+      els.rolesList.appendChild(card);
     }
 
-    if (state.swarmStatus) {
-      els.boardTitle.textContent = `${state.swarmStatus.title} · 消息板`;
-      els.boardSub.textContent = `工作区: ${state.swarmStatus.cwd} · 共 ${posts.length} 条消息`;
-    } else {
-      els.boardTitle.textContent = '共享消息板';
-      els.boardSub.textContent = '选择一个蜂群查看实时协作动态';
-    }
+    renderQuotas();
+  }
 
-    els.boardFeed.innerHTML = '';
-    if (posts.length === 0) {
+  function renderQuotas() {
+    els.quotasList.innerHTML = '';
+    if (state.quotas.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'empty';
-      empty.textContent = state.selectedSwarmId ? '消息板暂无内容' : '请先在「蜂群成员」页签创建或选择一个蜂群';
-      els.boardFeed.appendChild(empty);
+      empty.textContent = '暂无渠道配额数据';
+      els.quotasList.appendChild(empty);
       return;
     }
-
-    for (const post of posts) {
-      const card = document.createElement('div');
-      card.className = 'post';
-      const head = document.createElement('div');
-      head.className = 'post-head';
-      const author = document.createElement('span');
-      author.className = 'post-author';
-      author.textContent = `#${post.seq} @${post.agent}`;
-      const time = document.createElement('span');
-      time.textContent = post.time ? new Date(post.time).toLocaleTimeString() : '';
-      head.append(author, time);
-
-      const body = document.createElement('pre');
-      body.className = 'post-body';
-      appendHighlightedText(body, post.text);
-      card.append(head, body);
-      els.boardFeed.appendChild(card);
+    for (const q of state.quotas) {
+      const item = document.createElement('div');
+      item.className = 'quota-item';
+      const top = document.createElement('div');
+      top.className = 'quota-top';
+      const name = document.createElement('span');
+      name.textContent = q.name || q.provider;
+      const badge = document.createElement('span');
+      if (q.error) {
+        badge.className = 'badge badge-err';
+        badge.textContent = '异常';
+      } else if (q.balance) {
+        badge.className = 'badge badge-ok';
+        badge.textContent = q.balance;
+      } else if (Array.isArray(q.windows) && q.windows.length > 0) {
+        const mainWin = q.windows.find((w) => typeof w.remaining === 'number' && !w.aside) || q.windows[0];
+        const rem = typeof mainWin.remaining === 'number' ? Math.round(mainWin.remaining) : null;
+        badge.className = rem === 0 ? 'badge badge-err' : rem !== null && rem < 25 ? 'badge badge-warn' : 'badge badge-ok';
+        badge.textContent = rem !== null ? `余 ${rem}%` : (mainWin.display || '正常');
+      } else {
+        badge.className = 'badge badge-muted';
+        badge.textContent = '未知';
+      }
+      top.append(name, badge);
+      const detail = document.createElement('div');
+      detail.className = 'quota-detail';
+      detail.textContent = q.error
+        ? q.error
+        : Array.isArray(q.windows) && q.windows.length
+          ? q.windows.slice(0, 2).map((w) => `${w.name}: ${w.display || (typeof w.remaining === 'number' ? `余 ${Math.round(w.remaining)}%` : '')}`).join(' · ')
+          : (q.plan || q.kind || q.provider);
+      item.append(top, detail);
+      els.quotasList.appendChild(item);
     }
-    els.boardFeed.scrollTop = els.boardFeed.scrollHeight;
+  }
+
+  function renderRaw() {
+    const content = state.rawFiles?.[state.activeRawKey] || '';
+    els.rawContent.textContent = content || '(空)';
   }
 
   async function refreshCurrentSwarm() {
     if (!state.selectedSwarmId) {
-      state.swarmStatus = null;
-      state.boardPosts = [];
-      renderWorkers();
+      state.snapshot = null;
+      renderHeader();
+      renderOverview();
+      renderChannelControls();
+      renderFilterControls();
       renderBoard();
+      renderMembers();
+      renderGraph();
       return;
     }
     try {
-      const data = await apiJson(`/api/swarm?swarm_id=${encodeURIComponent(state.selectedSwarmId)}&since=0`);
-      state.swarmStatus = data.status;
-      state.boardPosts = data.board?.posts || [];
-      renderWorkers();
+      state.snapshot = await apiJson(`/api/swarm?swarm_id=${encodeURIComponent(state.selectedSwarmId)}&since=0`);
+      renderHeader();
+      renderOverview();
+      renderChannelControls();
+      renderFilterControls();
       renderBoard();
+      renderMembers();
+      renderGraph();
+      if (state.activeTab === 'raw') {
+        const rawRes = await apiJson(`/api/swarm/raw?swarm_id=${encodeURIComponent(state.selectedSwarmId)}`);
+        state.rawFiles = rawRes.raw || { members: '', board: '', view: '' };
+        renderRaw();
+      }
     } catch (err) {
-      showToast(`读取蜂群失败: ${err.message}`);
+      showToast(`刷新蜂群失败: ${err.message}`);
     }
   }
 
@@ -698,14 +1290,11 @@
       state.swarms = Array.isArray(data.swarms) ? data.swarms : [];
 
       renderHeader();
-      renderPresetsTab();
-      renderRoleChips();
-      populateModelSelect(els.addWorkerModel, els.addWorkerModel.value || state.presets.default_model, {
-        allowEmpty: true,
-        emptyLabel: '— 选择模型（或留空用角色预设）—',
-      });
-      populateEffortSelect(els.addWorkerEffort, els.addWorkerModel.value || state.presets.default_model, els.addWorkerEffort.value);
       renderSwarmSelector();
+      renderModelsTab();
+      renderRoleChips();
+      populateModelSelect(els.addWorkerModel, els.addWorkerModel.value || state.presets.default_model, { allowEmpty: true });
+      populateEffortSelect(els.addWorkerEffort, els.addWorkerModel.value || state.presets.default_model, els.addWorkerEffort.value);
       await refreshCurrentSwarm();
     } catch (err) {
       els.gwBadge.textContent = '加载失败';
@@ -725,6 +1314,9 @@
     for (const [key, panel] of Object.entries(els.panels)) {
       panel.classList.toggle('active', key === tabName);
     }
+    if (tabName === 'raw' && state.selectedSwarmId) {
+      refreshCurrentSwarm();
+    }
   }
 
   for (const tab of els.tabs) {
@@ -733,6 +1325,282 @@
 
   els.btnRefresh.addEventListener('click', () => loadBootstrap());
 
+  els.swarmSelect.addEventListener('change', async () => {
+    state.selectedSwarmId = els.swarmSelect.value;
+    state.activeChannel = '';
+    await refreshCurrentSwarm();
+  });
+
+  els.btnToggleNewSwarm.addEventListener('click', () => {
+    els.newSwarmForm.classList.toggle('hidden');
+    if (!els.newSwarmCwd.value && state.workspaceUris.length > 0) {
+      els.newSwarmCwd.value = state.workspaceUris[0];
+    }
+  });
+  els.btnCancelSwarm.addEventListener('click', () => els.newSwarmForm.classList.add('hidden'));
+
+  els.btnCreateSwarm.addEventListener('click', async () => {
+    try {
+      els.btnCreateSwarm.disabled = true;
+      const created = await apiJson('/api/swarms/create', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: els.newSwarmTitle.value.trim() || undefined,
+          cwd: els.newSwarmCwd.value.trim() || state.workspaceUris[0] || undefined,
+        }),
+      });
+      els.newSwarmForm.classList.add('hidden');
+      els.newSwarmTitle.value = '';
+      const listRes = await apiJson('/api/swarms');
+      state.swarms = listRes.swarms || [];
+      state.selectedSwarmId = created.swarm_id;
+      renderSwarmSelector();
+      await refreshCurrentSwarm();
+      showToast(`已创建蜂群 ${created.title}`);
+    } catch (err) {
+      showToast(`创建失败: ${err.message}`);
+    } finally {
+      els.btnCreateSwarm.disabled = false;
+    }
+  });
+
+  // Overview feedback
+  els.btnSendFeedback.addEventListener('click', async () => {
+    if (!state.selectedSwarmId) {
+      showToast('请先选择一个蜂群');
+      return;
+    }
+    const text = els.ovFeedbackInput.value.trim();
+    if (!text) return;
+    try {
+      els.btnSendFeedback.disabled = true;
+      await apiJson('/api/swarms/feedback', {
+        method: 'POST',
+        body: JSON.stringify({
+          swarm_id: state.selectedSwarmId,
+          text,
+          is_default: els.ovFeedbackDefault.checked,
+        }),
+      });
+      els.ovFeedbackInput.value = '';
+      showToast('已发送视图反馈给 Narrator');
+      await refreshCurrentSwarm();
+    } catch (err) {
+      showToast(`发送失败: ${err.message}`);
+    } finally {
+      els.btnSendFeedback.disabled = false;
+    }
+  });
+
+  // Board filters & channel creation
+  els.fToggle.addEventListener('click', () => {
+    const open = els.filters.classList.toggle('hidden');
+    els.fToggle.setAttribute('aria-expanded', open ? 'false' : 'true');
+  });
+  els.fSearch.addEventListener('input', () => renderBoard());
+  els.fAgent.addEventListener('change', () => renderBoard());
+  els.fMention.addEventListener('change', () => renderBoard());
+  els.fAutoscroll.addEventListener('change', () => renderBoard());
+  els.boardFeed.addEventListener('scroll', () => {
+    const nearBottom = els.boardFeed.scrollHeight - els.boardFeed.scrollTop - els.boardFeed.clientHeight < 40;
+    els.btnJumpLatest.classList.toggle('hidden', nearBottom);
+  });
+  els.btnJumpLatest.addEventListener('click', () => {
+    els.fAutoscroll.checked = true;
+    els.boardFeed.scrollTop = els.boardFeed.scrollHeight;
+    els.btnJumpLatest.classList.add('hidden');
+  });
+
+  els.btnCancelChannel.addEventListener('click', () => els.newChannelForm.classList.add('hidden'));
+  els.btnConfirmChannel.addEventListener('click', async () => {
+    const name = els.newChannelName.value.trim().toLowerCase();
+    if (!name || !state.selectedSwarmId) return;
+    try {
+      await apiJson('/api/swarms/channel', {
+        method: 'POST',
+        body: JSON.stringify({
+          swarm_id: state.selectedSwarmId,
+          op: 'create',
+          channel: name,
+          topic: els.newChannelTopic.value.trim(),
+        }),
+      });
+      els.newChannelName.value = '';
+      els.newChannelTopic.value = '';
+      els.newChannelForm.classList.add('hidden');
+      state.activeChannel = name;
+      await refreshCurrentSwarm();
+      showToast(`已创建频道 #${name}`);
+    } catch (err) {
+      showToast(`创建频道失败: ${err.message}`);
+    }
+  });
+
+  async function submitBoardPost() {
+    if (!state.selectedSwarmId) {
+      showToast('请先选择一个蜂群');
+      return;
+    }
+    const text = els.boardInput.value.trim();
+    if (!text) return;
+    try {
+      els.btnPostBoard.disabled = true;
+      await apiJson('/api/swarms/post', {
+        method: 'POST',
+        body: JSON.stringify({
+          swarm_id: state.selectedSwarmId,
+          text,
+          channel: els.boardChannelSelect.value || 'main',
+        }),
+      });
+      els.boardInput.value = '';
+      await refreshCurrentSwarm();
+    } catch (err) {
+      showToast(`发送失败: ${err.message}`);
+    } finally {
+      els.btnPostBoard.disabled = false;
+    }
+  }
+  els.btnPostBoard.addEventListener('click', submitBoardPost);
+  els.boardInput.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      submitBoardPost();
+    }
+  });
+
+  // Members drawer
+  els.btnToggleAddMember.addEventListener('click', () => els.addMemberDrawer.classList.toggle('hidden'));
+  els.btnCancelAddMember.addEventListener('click', () => els.addMemberDrawer.classList.add('hidden'));
+  els.mShowKilled.addEventListener('change', () => {
+    state.showKilled = els.mShowKilled.checked;
+    renderMembers();
+  });
+  els.addWorkerModel.addEventListener('change', () => {
+    populateEffortSelect(els.addWorkerEffort, els.addWorkerModel.value || state.presets.default_model, els.addWorkerEffort.value);
+  });
+  els.addWorkerRole.addEventListener('change', () => {
+    const r = els.addWorkerRole.value;
+    if (r === 'narrator' || r === 'monitor' || r === 'verifier') {
+      els.addWorkerMode.value = 'readonly';
+    } else {
+      els.addWorkerMode.value = 'readwrite';
+    }
+    if ((r === 'narrator' || r === 'monitor') && !els.addWorkerName.value.trim()) {
+      els.addWorkerName.value = r;
+    }
+  });
+
+  els.btnAddWorker.addEventListener('click', async () => {
+    if (!state.selectedSwarmId) {
+      showToast('请先创建或选择一个蜂群');
+      return;
+    }
+    const name = els.addWorkerName.value.trim();
+    const role = els.addWorkerRole.value;
+    const brief = els.addWorkerBrief.value.trim() || (role === 'narrator' ? 'Maintain Overview view.json' : role === 'monitor' ? 'Watch for stalls' : '');
+    if (!name || !brief) {
+      showToast('请填写成员名称与任务说明');
+      return;
+    }
+    const channels = els.addWorkerChannels.value
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    try {
+      els.btnAddWorker.disabled = true;
+      await apiJson('/api/swarms/add', {
+        method: 'POST',
+        body: JSON.stringify({
+          swarm_id: state.selectedSwarmId,
+          name,
+          role,
+          model: els.addWorkerModel.value || undefined,
+          reasoning_effort: els.addWorkerEffort.value || undefined,
+          mode: els.addWorkerMode.value,
+          workspace: els.addWorkerWorkspace.value,
+          channels,
+          brief,
+        }),
+      });
+      els.addWorkerBrief.value = '';
+      els.addMemberDrawer.classList.add('hidden');
+      showToast(`已添加 ${name}`);
+      await refreshCurrentSwarm();
+    } catch (err) {
+      showToast(`添加失败: ${err.message}`);
+    } finally {
+      els.btnAddWorker.disabled = false;
+    }
+  });
+
+  // Graph replay controls
+  function stopReplay() {
+    state.replayPlaying = false;
+    els.replayPlay.textContent = '播放';
+    clearInterval(state.replayTimer);
+    state.replayTimer = null;
+  }
+  els.replayStart.addEventListener('click', () => {
+    stopReplay();
+    state.replayLive = false;
+    state.replayIndex = 0;
+    renderGraph();
+  });
+  els.replayBack.addEventListener('click', () => {
+    stopReplay();
+    state.replayLive = false;
+    state.replayIndex = Math.max(0, state.replayIndex - 1);
+    renderGraph();
+  });
+  els.replayFwd.addEventListener('click', () => {
+    stopReplay();
+    const max = Number(els.replaySlider.max) || 0;
+    state.replayLive = false;
+    state.replayIndex = Math.min(max, state.replayIndex + 1);
+    renderGraph();
+  });
+  els.replayLive.addEventListener('click', () => {
+    stopReplay();
+    state.replayLive = true;
+    renderGraph();
+  });
+  els.replaySlider.addEventListener('input', () => {
+    stopReplay();
+    state.replayLive = false;
+    state.replayIndex = Number(els.replaySlider.value) || 0;
+    renderGraph();
+  });
+  els.replayPlay.addEventListener('click', () => {
+    if (state.replayPlaying) {
+      stopReplay();
+      return;
+    }
+    const max = Number(els.replaySlider.max) || 0;
+    if (max === 0) return;
+    if (state.replayLive || state.replayIndex >= max) {
+      state.replayLive = false;
+      state.replayIndex = 0;
+    }
+    state.replayPlaying = true;
+    els.replayPlay.textContent = '暂停';
+    const speed = Number(els.replaySpeed.value) || 1;
+    state.replayTimer = setInterval(() => {
+      const m = Number(els.replaySlider.max) || 0;
+      if (state.replayIndex >= m) {
+        stopReplay();
+        state.replayLive = true;
+        renderGraph();
+        return;
+      }
+      state.replayIndex += 1;
+      renderGraph();
+    }, Math.max(120, Math.round(900 / speed)));
+  });
+  els.gHideInactive.addEventListener('change', () => renderGraph());
+  els.gExpandAll.addEventListener('change', () => renderGraph());
+
+  // Models & Presets
   els.btnAddRole.addEventListener('click', () => {
     els.newRoleRow.classList.remove('hidden');
     els.newRoleName.focus();
@@ -748,11 +1616,11 @@
       return;
     }
     if (!state.presets.roles[clean]) {
-      state.presets.roles[clean] = { model: '', reasoning_effort: '', mode: 'readonly', workspace: 'inherit' };
+      state.presets.roles[clean] = { model: '', reasoning_effort: '', mode: 'readwrite', workspace: 'inherit' };
     }
     els.newRoleRow.classList.add('hidden');
     els.newRoleName.value = '';
-    renderPresetsTab();
+    renderModelsTab();
     renderRoleChips();
   });
 
@@ -791,7 +1659,7 @@
         '我已在 Magpie Swarm 侧边栏更新了模型配置：',
         `- 默认模型: ${state.presets.default_model || '(未指定)'}${state.presets.default_reasoning_effort ? ` (effort=${state.presets.default_reasoning_effort})` : ''}`,
         roleLines,
-        '后续请按这套混合配模预设运行：antigravity/* 角色走 Antigravity 内置 Gemini（invoke_subagent / 原生 /swarm），其余模型走 magpie-swarm MCP 工具。',
+        '除模型按上述预设自由混搭（antigravity/* 走内置 Gemini，其余走 Magpie 网关）外，其余蜂群编排请按原生蜂群工作流（title / channels / narrator / monitor / [done]）执行。',
       ].join('\n');
       await window.sidecar.agent.sendMessage(msg);
       showToast('已保存并发送到当前对话');
@@ -800,111 +1668,22 @@
     }
   });
 
-  els.swarmSelect.addEventListener('change', async () => {
-    state.selectedSwarmId = els.swarmSelect.value;
-    await refreshCurrentSwarm();
-  });
-
-  els.btnToggleNewSwarm.addEventListener('click', () => {
-    els.newSwarmForm.classList.toggle('hidden');
-    if (!els.newSwarmCwd.value && state.workspaceUris.length > 0) {
-      els.newSwarmCwd.value = state.workspaceUris[0];
-    }
-  });
-  els.btnCancelSwarm.addEventListener('click', () => els.newSwarmForm.classList.add('hidden'));
-
-  els.btnCreateSwarm.addEventListener('click', async () => {
-    try {
-      els.btnCreateSwarm.disabled = true;
-      const created = await apiJson('/api/swarms/create', {
-        method: 'POST',
-        body: JSON.stringify({
-          title: els.newSwarmTitle.value.trim() || undefined,
-          cwd: els.newSwarmCwd.value.trim() || state.workspaceUris[0] || undefined,
-        }),
-      });
-      els.newSwarmForm.classList.add('hidden');
-      els.newSwarmTitle.value = '';
-      const listRes = await apiJson('/api/swarms');
-      state.swarms = listRes.swarms || [];
-      state.selectedSwarmId = created.swarm_id;
-      renderSwarmSelector();
-      await refreshCurrentSwarm();
-      showToast(`已创建蜂群 ${created.title}`);
-    } catch (err) {
-      showToast(`创建失败: ${err.message}`);
-    } finally {
-      els.btnCreateSwarm.disabled = false;
-    }
-  });
-
-  els.addWorkerModel.addEventListener('change', () => {
-    populateEffortSelect(els.addWorkerEffort, els.addWorkerModel.value || state.presets.default_model, els.addWorkerEffort.value);
-  });
-
-  els.btnAddWorker.addEventListener('click', async () => {
-    if (!state.selectedSwarmId) {
-      showToast('请先创建或选择一个蜂群');
-      return;
-    }
-    const name = els.addWorkerName.value.trim();
-    const brief = els.addWorkerBrief.value.trim();
-    if (!name || !brief) {
-      showToast('请填写 Worker 名称与任务说明');
-      return;
-    }
-    try {
-      els.btnAddWorker.disabled = true;
-      await apiJson('/api/swarms/add', {
-        method: 'POST',
-        body: JSON.stringify({
-          swarm_id: state.selectedSwarmId,
-          name,
-          role: els.addWorkerRole.value.trim() || 'worker',
-          model: els.addWorkerModel.value || undefined,
-          reasoning_effort: els.addWorkerEffort.value || undefined,
-          mode: els.addWorkerMode.value,
-          workspace: els.addWorkerWorkspace.value,
-          brief,
-        }),
-      });
-      els.addWorkerBrief.value = '';
-      showToast(`已启动 ${name}`);
-      await refreshCurrentSwarm();
-    } catch (err) {
-      showToast(`启动失败: ${err.message}`);
-    } finally {
-      els.btnAddWorker.disabled = false;
-    }
-  });
-
-  async function submitBoardPost() {
-    if (!state.selectedSwarmId) {
-      showToast('请先选择一个蜂群');
-      return;
-    }
-    const text = els.boardInput.value.trim();
+  // Raw tab
+  for (const btn of els.rawBtns) {
+    btn.addEventListener('click', () => {
+      state.activeRawKey = btn.dataset.raw;
+      for (const b of els.rawBtns) b.classList.toggle('active', b === btn);
+      renderRaw();
+    });
+  }
+  els.btnRawCopy.addEventListener('click', async () => {
+    const text = state.rawFiles?.[state.activeRawKey] || '';
     if (!text) return;
     try {
-      els.btnPostBoard.disabled = true;
-      await apiJson('/api/swarms/post', {
-        method: 'POST',
-        body: JSON.stringify({ swarm_id: state.selectedSwarmId, text }),
-      });
-      els.boardInput.value = '';
-      await refreshCurrentSwarm();
-    } catch (err) {
-      showToast(`发送失败: ${err.message}`);
-    } finally {
-      els.btnPostBoard.disabled = false;
-    }
-  }
-
-  els.btnPostBoard.addEventListener('click', submitBoardPost);
-  els.boardInput.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-      e.preventDefault();
-      submitBoardPost();
+      await navigator.clipboard.writeText(text);
+      showToast(`已复制 ${state.activeRawKey}`);
+    } catch {
+      showToast('复制失败');
     }
   });
 
@@ -921,7 +1700,7 @@
     clearInterval(state.pollTimer);
     state.pollTimer = setInterval(async () => {
       if (document.hidden) return;
-      if ((state.activeTab === 'swarm' || state.activeTab === 'board') && state.selectedSwarmId) {
+      if (state.selectedSwarmId && (state.activeTab === 'overview' || state.activeTab === 'feed' || state.activeTab === 'members' || state.activeTab === 'graph')) {
         await refreshCurrentSwarm();
       }
     }, 2500);

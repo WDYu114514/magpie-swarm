@@ -145,91 +145,200 @@ function execShell(command, cwd, timeoutMs, signal) {
 }
 
 /**
- * Build OpenAI-compatible tool schemas and an executor bound to a workspace and mode.
- * @param {{ workspacePath: string, mode?: 'readonly'|'readwrite', boardApi?: { post: Function, read: Function } }} config
+ * Build OpenAI-compatible tool schemas and an executor bound to a workspace, role, and mode.
+ * @param {{
+ *   workspacePath: string,
+ *   mode?: 'readonly'|'readwrite',
+ *   role?: string,
+ *   boardApi?: { post: Function, read: Function },
+ *   overviewApi?: { write: Function, read: Function },
+ *   helperApi?: { add: Function, kill: Function },
+ * }} config
  */
-export function createWorkerToolkit({ workspacePath, mode = 'readonly', boardApi = null }) {
-  const isReadWrite = mode === 'readwrite';
+export function createWorkerToolkit({
+  workspacePath,
+  mode = 'readonly',
+  role = 'worker',
+  boardApi = null,
+  overviewApi = null,
+  helperApi = null,
+}) {
+  const isNarrator = role === 'narrator';
+  const isReadWrite = !isNarrator && mode === 'readwrite';
 
-  const toolDefs = [
-    {
-      type: 'function',
-      function: {
-        name: 'read_file',
-        description: 'Read a UTF-8 text file inside the workspace with line numbers (capped at 400 lines / 32 KB).',
-        parameters: {
-          type: 'object',
-          properties: {
-            path: { type: 'string', description: 'Relative path inside the workspace.' },
-            start_line: { type: 'integer', description: '1-based start line (default 1).' },
-            end_line: { type: 'integer', description: '1-based inclusive end line.' },
-          },
-          required: ['path'],
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'list_dir',
-        description: 'List files and directories inside the workspace (max depth 3, skipping .git and node_modules).',
-        parameters: {
-          type: 'object',
-          properties: {
-            path: { type: 'string', description: 'Relative directory path (default ".").' },
-            max_depth: { type: 'integer', description: 'Traversal depth from 1 to 3 (default 2).' },
-          },
-        },
-      },
-    },
-    {
-      type: 'function',
-      function: {
-        name: 'search_text',
-        description: 'Search UTF-8 text files in the workspace for a regex or substring pattern.',
-        parameters: {
-          type: 'object',
-          properties: {
-            pattern: { type: 'string', description: 'Regex pattern (falls back to literal substring if invalid regex).' },
-            path: { type: 'string', description: 'Relative directory or file path (default ".").' },
-            max_results: { type: 'integer', description: 'Maximum matches to return (1-100, default 50).' },
-          },
-          required: ['pattern'],
-        },
-      },
-    },
-  ];
+  const toolDefs = [];
 
-  if (boardApi) {
-    toolDefs.push(
-      {
-        type: 'function',
-        function: {
-          name: 'post_board',
-          description: 'Post a message to the shared swarm board. Mention @coordinator or @<worker> to notify them.',
-          parameters: {
-            type: 'object',
-            properties: {
-              text: { type: 'string', description: 'Message content to post on the board.' },
-            },
-            required: ['text'],
-          },
-        },
-      },
-      {
+  if (isNarrator) {
+    if (boardApi) {
+      toolDefs.push({
         type: 'function',
         function: {
           name: 'read_board',
-          description: 'Read recent messages from the shared swarm board after sequence number `since`.',
+          description: 'Read messages from the shared swarm board after sequence number `since` (across all channels).',
           parameters: {
             type: 'object',
             properties: {
               since: { type: 'integer', description: 'Return posts with seq > since (default 0).' },
+              channel: { type: 'string', description: 'Optional channel filter ("*" for all, "main", or channel name).' },
+              status: { type: 'boolean', description: 'Include live member status table when true.' },
+            },
+          },
+        },
+      });
+    }
+    if (overviewApi) {
+      toolDefs.push(
+        {
+          type: 'function',
+          function: {
+            name: 'write_overview',
+            description: 'Write the swarm Overview files (view.json up to 64 KB, and optionally prefs.md).',
+            parameters: {
+              type: 'object',
+              properties: {
+                view_json: {
+                  type: 'object',
+                  description: 'Structured Overview JSON matching the swarm_narrator schema.',
+                },
+                prefs_md: {
+                  type: 'string',
+                  description: 'Optional updated user UI preferences markdown.',
+                },
+              },
+            },
+          },
+        },
+        {
+          type: 'function',
+          function: {
+            name: 'read_overview',
+            description: 'Read current view.json and prefs.md for this swarm.',
+            parameters: { type: 'object', properties: {} },
+          },
+        },
+      );
+    }
+  } else {
+    toolDefs.push(
+      {
+        type: 'function',
+        function: {
+          name: 'read_file',
+          description: 'Read a UTF-8 text file inside the workspace with line numbers (capped at 400 lines / 32 KB).',
+          parameters: {
+            type: 'object',
+            properties: {
+              path: { type: 'string', description: 'Relative path inside the workspace.' },
+              start_line: { type: 'integer', description: '1-based start line (default 1).' },
+              end_line: { type: 'integer', description: '1-based inclusive end line.' },
+            },
+            required: ['path'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'list_dir',
+          description: 'List files and directories inside the workspace (max depth 3, skipping .git and node_modules).',
+          parameters: {
+            type: 'object',
+            properties: {
+              path: { type: 'string', description: 'Relative directory path (default ".").' },
+              max_depth: { type: 'integer', description: 'Traversal depth from 1 to 3 (default 2).' },
             },
           },
         },
       },
+      {
+        type: 'function',
+        function: {
+          name: 'search_text',
+          description: 'Search UTF-8 text files in the workspace for a regex or substring pattern.',
+          parameters: {
+            type: 'object',
+            properties: {
+              pattern: { type: 'string', description: 'Regex pattern (falls back to literal substring if invalid regex).' },
+              path: { type: 'string', description: 'Relative directory or file path (default ".").' },
+              max_results: { type: 'integer', description: 'Maximum matches to return (1-100, default 50).' },
+            },
+            required: ['pattern'],
+          },
+        },
+      },
     );
+
+    if (boardApi) {
+      toolDefs.push(
+        {
+          type: 'function',
+          function: {
+            name: 'post_board',
+            description: 'Post a message to the shared swarm board. Mention @coordinator, @<worker>, or @#<channel> to notify them.',
+            parameters: {
+              type: 'object',
+              properties: {
+                text: { type: 'string', description: 'Message content to post on the board.' },
+                channel: { type: 'string', description: 'Optional channel name (defaults to worker default channel or "main").' },
+              },
+              required: ['text'],
+            },
+          },
+        },
+        {
+          type: 'function',
+          function: {
+            name: 'read_board',
+            description: 'Read messages from the shared swarm board after sequence number `since`.',
+            parameters: {
+              type: 'object',
+              properties: {
+                since: { type: 'integer', description: 'Return posts with seq > since (default 0).' },
+                channel: { type: 'string', description: 'Optional channel filter ("*" for all, "main", or channel name).' },
+                status: { type: 'boolean', description: 'Include live member status table when true.' },
+              },
+            },
+          },
+        },
+      );
+    }
+
+    if (helperApi) {
+      toolDefs.push(
+        {
+          type: 'function',
+          function: {
+            name: 'add_helper',
+            description: 'Spawn a helper worker for a sub-task of your assignment; the helper reports back to you.',
+            parameters: {
+              type: 'object',
+              properties: {
+                name: { type: 'string', description: 'Lowercase helper worker name.' },
+                brief: { type: 'string', description: 'Assignment brief for the helper.' },
+                model: { type: 'string', description: 'Optional Magpie model ID (defaults to your own model).' },
+                workspace: { type: 'string', enum: ['inherit', 'share', 'branch'], description: 'Workspace isolation mode.' },
+                channels: { type: 'array', items: { type: 'string' }, description: 'Optional channel subscriptions.' },
+              },
+              required: ['name', 'brief'],
+            },
+          },
+        },
+        {
+          type: 'function',
+          function: {
+            name: 'kill_helper',
+            description: 'Kill a helper worker that you previously spawned.',
+            parameters: {
+              type: 'object',
+              properties: {
+                name: { type: 'string', description: 'Helper worker name.' },
+              },
+              required: ['name'],
+            },
+          },
+        },
+      );
+    }
   }
 
   if (isReadWrite) {
@@ -437,16 +546,37 @@ export function createWorkerToolkit({ workspacePath, mode = 'readonly', boardApi
       }
 
       case 'post_board': {
+        if (isNarrator) throw new Error('Narrator must never call post_board');
         if (!boardApi) throw new Error('post_board is only available inside a swarm');
         const text = String(args.text ?? '').trim();
         if (!text) throw new Error('text is required');
-        return boardApi.post(text);
+        return boardApi.post(text, args.channel);
       }
 
       case 'read_board': {
         if (!boardApi) throw new Error('read_board is only available inside a swarm');
         const since = Number.parseInt(args.since ?? 0, 10) || 0;
-        return boardApi.read(since);
+        return boardApi.read({ since, channel: args.channel, status: Boolean(args.status) });
+      }
+
+      case 'write_overview': {
+        if (!isNarrator || !overviewApi) throw new Error('write_overview is only available to the swarm narrator');
+        return overviewApi.write({ view_json: args.view_json, prefs_md: args.prefs_md });
+      }
+
+      case 'read_overview': {
+        if (!isNarrator || !overviewApi) throw new Error('read_overview is only available to the swarm narrator');
+        return overviewApi.read();
+      }
+
+      case 'add_helper': {
+        if (isNarrator || !helperApi) throw new Error('add_helper is not available');
+        return helperApi.add(args);
+      }
+
+      case 'kill_helper': {
+        if (isNarrator || !helperApi) throw new Error('kill_helper is not available');
+        return helperApi.kill(args);
       }
 
       case 'write_file': {

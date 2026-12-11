@@ -15,9 +15,6 @@ function resolveCwdInput(rawCwd) {
 
 /**
  * Create pure route handlers for the Magpie Swarm sidecar HTTP API and static assets.
- * Separating handlers from `sidecar_sdk` lets unit tests verify all endpoints directly.
- *
- * @param {{ client: import('../../server/magpie-client.mjs').MagpieClient, manager: import('../../server/swarm-manager.mjs').SwarmManager, staticDir: string }} deps
  */
 export function createSidecarHandlers({ client, manager, staticDir }) {
   const readAsset = (filename) => fs.readFileSync(path.join(staticDir, filename), 'utf8');
@@ -52,17 +49,14 @@ export function createSidecarHandlers({ client, manager, staticDir }) {
             max_output_tokens: m.max_output_tokens || null,
           }))
         : [];
-      const models = [...NATIVE_MODELS, ...gatewayModels];
-
-      const quotas = Array.isArray(quotasRes?.data) ? quotasRes.data : [];
 
       return {
         gateway: client.baseUrl,
         hello: helloRes,
         gateway_error: helloRes?.error || modelsRes?.error || null,
         quotas_error: quotasRes?.error || null,
-        models,
-        quotas,
+        models: [...NATIVE_MODELS, ...gatewayModels],
+        quotas: Array.isArray(quotasRes?.data) ? quotasRes.data : [],
         presets: manager.getPresets(),
         swarms: manager.listSwarms(),
       };
@@ -78,9 +72,17 @@ export function createSidecarHandlers({ client, manager, staticDir }) {
         throw new Error('swarm_id is required');
       }
       const since = Number.parseInt(data.since ?? 0, 10) || 0;
+      return manager.getSnapshot(swarmId, { since });
+    },
+
+    getSwarmRaw(data = {}) {
+      const swarmId = String(data.swarm_id || '').trim();
+      if (!swarmId) {
+        throw new Error('swarm_id is required');
+      }
       return {
-        status: manager.getStatus({ swarm_id: swarmId }),
-        board: manager.readBoard({ swarm_id: swarmId, since, limit: 300 }),
+        swarm_id: swarmId,
+        raw: manager.readRawFiles(swarmId),
       };
     },
 
@@ -90,20 +92,41 @@ export function createSidecarHandlers({ client, manager, staticDir }) {
     },
 
     postCreateSwarm(data = {}) {
-      const payload = {
+      return manager.createSwarm({
         swarm_id: data.swarm_id || undefined,
         title: data.title || undefined,
         cwd: resolveCwdInput(data.cwd),
-      };
-      return manager.createSwarm(payload);
+      });
+    },
+
+    postSetTitle(data = {}) {
+      return manager.setTitle(data);
+    },
+
+    postChannel(data = {}) {
+      return manager.manageChannel(data);
+    },
+
+    postFeedback(data = {}) {
+      const swarmId = String(data.swarm_id || '').trim();
+      const text = String(data.text || '').trim();
+      if (!swarmId || !text) {
+        throw new Error('swarm_id and text are required');
+      }
+      const prefix = data.is_default ? '@narrator user feedback (default):' : '@narrator user feedback:';
+      return manager.postMessage({
+        swarm_id: swarmId,
+        text: `${prefix} ${text}`,
+        from: 'coordinator',
+        channel: 'main',
+      });
     },
 
     async postAddWorker(data = {}) {
-      const payload = {
+      return manager.addWorker({
         ...data,
         cwd: resolveCwdInput(data.cwd),
-      };
-      return manager.addWorker(payload);
+      });
     },
 
     postMessage(data = {}) {

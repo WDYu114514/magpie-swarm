@@ -13,35 +13,236 @@
     <header class="header">
       <div class="header-top">
         <div class="title-wrap">
-          <h1 class="title">Magpie Swarm</h1>
+          <h1 class="title" id="swarm-heading">Magpie Swarm</h1>
           <span id="gw-badge" class="badge badge-muted">连接中…</span>
         </div>
-        <button id="btn-refresh" type="button" class="btn btn-ghost btn-sm" title="刷新模型、配额与蜂群">刷新</button>
+        <div class="header-actions">
+          <select id="swarm-select" class="select select-compact" aria-label="选择蜂群"></select>
+          <button id="btn-toggle-new-swarm" type="button" class="btn btn-ghost btn-sm" title="新建蜂群">+ 新建</button>
+          <button id="btn-refresh" type="button" class="btn btn-ghost btn-sm" title="刷新全部数据">刷新</button>
+        </div>
       </div>
 
-      <nav class="tabs" role="tablist" aria-label="Magpie Swarm views">
-        <button id="tabbtn-presets" type="button" role="tab" class="tab active" aria-selected="true" data-tab="presets">选模与预设</button>
-        <button id="tabbtn-swarm" type="button" role="tab" class="tab" aria-selected="false" data-tab="swarm">
-          蜂群成员 <span id="tab-count-workers" class="tab-pill hidden">0</span>
+      <div id="new-swarm-form" class="subform hidden">
+        <div class="grid-2">
+          <label class="field">
+            <span class="field-label">蜂群标题</span>
+            <input id="new-swarm-title" type="text" class="input" placeholder="例如：多模型协作审查">
+          </label>
+          <label class="field">
+            <span class="field-label">工作区路径（默认当前工作区）</span>
+            <input id="new-swarm-cwd" type="text" class="input mono" placeholder="自动读取工作区路径">
+          </label>
+        </div>
+        <div class="action-bar">
+          <button id="btn-create-swarm" type="button" class="btn btn-primary btn-sm">创建并选中</button>
+          <button id="btn-cancel-swarm" type="button" class="btn btn-ghost btn-sm">取消</button>
+        </div>
+      </div>
+
+      <nav class="tabs" role="tablist" aria-label="Swarm views">
+        <button id="tabbtn-overview" type="button" role="tab" class="tab" aria-selected="false" data-tab="overview">
+          总览 <span id="tab-badge-overview" class="tab-pill hidden">0</span>
         </button>
-        <button id="tabbtn-board" type="button" role="tab" class="tab" aria-selected="false" data-tab="board">
-          消息板 <span id="tab-count-board" class="tab-pill hidden">0</span>
+        <button id="tabbtn-feed" type="button" role="tab" class="tab active" aria-selected="true" data-tab="feed">
+          消息板 <span id="tab-count-feed" class="tab-pill hidden">0</span>
         </button>
+        <button id="tabbtn-members" type="button" role="tab" class="tab" aria-selected="false" data-tab="members">
+          成员 <span id="tab-count-members" class="tab-pill hidden">0</span>
+        </button>
+        <button id="tabbtn-graph" type="button" role="tab" class="tab" aria-selected="false" data-tab="graph">图谱</button>
+        <button id="tabbtn-models" type="button" role="tab" class="tab" aria-selected="false" data-tab="models">选模</button>
+        <button id="tabbtn-raw" type="button" role="tab" class="tab" aria-selected="false" data-tab="raw">原始</button>
       </nav>
     </header>
 
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
     <main class="main">
-      <!-- Tab 1: Models & Role Presets -->
-      <section id="panel-presets" class="panel active" role="tabpanel">
-        <div id="gw-alert" class="alert alert-error hidden"></div>
+      <!-- 1. Overview -->
+      <section id="panel-overview" class="panel" role="tabpanel">
+        <div id="ov-status-row" class="ov-status"></div>
+        <div id="ov-system" class="stack hidden"></div>
+        <div id="ov-goal" class="card hidden"></div>
+        <div id="ov-threads" class="stack"></div>
+        <div id="ov-attention" class="stack"></div>
+        <div id="ov-workstreams" class="stack"></div>
+        <div id="ov-notes" class="grid-2"></div>
 
+        <section id="ov-feedback-card" class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">向 Narrator 发送视图反馈</h2>
+              <p class="card-sub">等价于原生 <code>@narrator user feedback:</code>，可调整总览分组或展示方式。</p>
+            </div>
+          </div>
+          <div class="inline-add">
+            <input id="ov-feedback-input" type="text" class="input" placeholder="例如：按模块分组并突出阻塞项">
+            <label class="switch-inline"><input id="ov-feedback-default" type="checkbox"> 设为默认</label>
+            <button id="btn-send-feedback" type="button" class="btn btn-primary btn-sm">发送</button>
+          </div>
+        </section>
+      </section>
+
+      <!-- 2. Board -->
+      <section id="panel-feed" class="panel active" role="tabpanel">
+        <div class="toolbar">
+          <div class="searchbar">
+            <input id="f-search" type="search" class="input" placeholder="搜索消息、@提及或 #序号…" autocomplete="off">
+            <button id="f-toggle" type="button" class="btn btn-ghost btn-sm" aria-expanded="false">筛选</button>
+          </div>
+          <div id="channel-tabs" class="channel-tabs"></div>
+          <div id="new-channel-form" class="inline-add hidden">
+            <input id="new-channel-name" type="text" class="input mono" placeholder="频道名如 parser / ui">
+            <input id="new-channel-topic" type="text" class="input" placeholder="主题说明（可选）">
+            <button id="btn-confirm-channel" type="button" class="btn btn-primary btn-sm">创建</button>
+            <button id="btn-cancel-channel" type="button" class="btn btn-ghost btn-sm">取消</button>
+          </div>
+          <div id="filters" class="filters hidden">
+            <div class="grid-3">
+              <select id="f-agent" class="select"><option value="">发送者：全部</option></select>
+              <select id="f-mention" class="select"><option value="">接收者：全部</option></select>
+              <label class="switch-inline"><input id="f-autoscroll" type="checkbox" checked> 自动跟随最新</label>
+            </div>
+            <div id="f-member-chips" class="chips"></div>
+          </div>
+        </div>
+
+        <div id="board-feed" class="board-feed"></div>
+        <button id="btn-jump-latest" type="button" class="btn btn-secondary btn-sm jump-btn hidden">跳到最新</button>
+
+        <div class="composer card">
+          <textarea id="board-input" class="textarea" rows="2" placeholder="发送消息到消息板，支持 @worker、@all、@#channel（Ctrl+Enter 发送）"></textarea>
+          <div class="composer-bar">
+            <div class="action-bar">
+              <select id="board-channel-select" class="select select-compact" aria-label="目标频道"></select>
+              <span class="hint"><code>@name</code> 唤醒成员</span>
+            </div>
+            <button id="btn-post-board" type="button" class="btn btn-primary btn-sm">发送</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Members -->
+      <section id="panel-members" class="panel" role="tabpanel">
+        <div class="members-toolbar">
+          <div class="action-bar">
+            <button id="btn-toggle-add-member" type="button" class="btn btn-primary btn-sm">+ 添加成员</button>
+            <label id="show-killed-wrap" class="switch-inline hidden">
+              <input id="m-show-killed" type="checkbox"> <span id="show-killed-label">显示已终止 (0)</span>
+            </label>
+          </div>
+          <span class="hint" id="members-summary"></span>
+        </div>
+
+        <section id="add-member-drawer" class="card hidden">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">添加成员（支持原生工作流角色与任意模型）</h2>
+              <p class="card-sub">点击角色预设快速填入，<code>narrator</code> 自动维护总览，<code>monitor</code> 自动巡检卡死。</p>
+            </div>
+          </div>
+          <div id="role-chips" class="chips"></div>
+          <div class="grid-3">
+            <label class="field">
+              <span class="field-label">成员名称</span>
+              <input id="add-worker-name" type="text" class="input mono" placeholder="parser / narrator / monitor">
+            </label>
+            <label class="field">
+              <span class="field-label">角色类型</span>
+              <select id="add-worker-role" class="select">
+                <option value="worker">worker（任务执行）</option>
+                <option value="verifier">verifier（只读验收）</option>
+                <option value="narrator">narrator（总览旁白）</option>
+                <option value="monitor">monitor（防卡死监工）</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">订阅频道（逗号分隔）</span>
+              <input id="add-worker-channels" type="text" class="input mono" placeholder="留空仅看 main">
+            </label>
+          </div>
+          <div class="grid-2">
+            <label class="field">
+              <span class="field-label">模型（原生 Gemini + Magpie 网关）</span>
+              <select id="add-worker-model" class="select"></select>
+            </label>
+            <label class="field">
+              <span class="field-label">推理强度</span>
+              <select id="add-worker-effort" class="select"></select>
+            </label>
+          </div>
+          <div class="grid-2">
+            <label class="field">
+              <span class="field-label">工具权限</span>
+              <select id="add-worker-mode" class="select">
+                <option value="readwrite">readwrite（可读写与执行）</option>
+                <option value="readonly">readonly（只读检索）</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">工作区模式</span>
+              <select id="add-worker-workspace" class="select">
+                <option value="inherit">inherit（共享工作区）</option>
+                <option value="share">share（独立 Git Worktree）</option>
+                <option value="branch">branch（独立本地 Git Clone）</option>
+              </select>
+            </label>
+          </div>
+          <label class="field">
+            <span class="field-label">任务 Brief</span>
+            <textarea id="add-worker-brief" class="textarea" rows="2" placeholder="描述职责、负责文件与完成标准…"></textarea>
+          </label>
+          <div class="action-bar">
+            <button id="btn-add-worker" type="button" class="btn btn-primary btn-sm">添加并启动</button>
+            <button id="btn-cancel-add-member" type="button" class="btn btn-ghost btn-sm">收起</button>
+          </div>
+        </section>
+
+        <div id="workers-list" class="stack"></div>
+      </section>
+
+      <!-- 4. Graph -->
+      <section id="panel-graph" class="panel" role="tabpanel">
+        <div class="card">
+          <div class="player-row">
+            <div class="action-bar">
+              <button id="replay-start" type="button" class="btn btn-ghost btn-sm" title="跳到开头">|&lt;</button>
+              <button id="replay-back" type="button" class="btn btn-ghost btn-sm" title="上一条">&lt;</button>
+              <button id="replay-play" type="button" class="btn btn-secondary btn-sm">播放</button>
+              <button id="replay-fwd" type="button" class="btn btn-ghost btn-sm" title="下一条">&gt;</button>
+            </div>
+            <input id="replay-slider" class="slider" type="range" min="0" max="0" value="0">
+            <button id="replay-live" type="button" class="btn btn-primary btn-sm">Live</button>
+          </div>
+          <div class="player-row">
+            <span id="replay-label" class="hint"></span>
+            <div class="action-bar">
+              <label class="switch-inline"><input id="g-hide-inactive" type="checkbox"> 隐藏非活跃</label>
+              <label class="switch-inline"><input id="g-expand-all" type="checkbox"> 展开 @all</label>
+              <select id="replay-speed" class="select select-compact">
+                <option value="0.5">0.5×</option>
+                <option value="1" selected>1×</option>
+                <option value="2">2×</option>
+                <option value="4">4×</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="card graph-wrap">
+          <svg id="graph-svg" class="graph-svg" viewBox="0 0 680 340" role="img" aria-label="@mention collaboration graph"></svg>
+          <div id="replay-caption" class="hint hidden"></div>
+        </div>
+      </section>
+
+      <!-- 5. Models & Presets -->
+      <section id="panel-models" class="panel" role="tabpanel">
+        <div id="gw-alert" class="alert alert-error hidden"></div>
         <section class="card">
           <div class="card-head">
             <div>
-              <h2 class="card-title">默认子智能体模型</h2>
-              <p class="card-sub">未显式指定模型时，<code>magpie_subagent_run</code> 与默认角色将使用这里的配置。</p>
+              <h2 class="card-title">默认蜂群 / 子智能体模型</h2>
+              <p class="card-sub">未单独指定模型时，新成员默认继承这里的模型（支持 Antigravity 原生 Gemini 与本机 Magpie 网关）。</p>
             </div>
           </div>
           <div class="grid-2">
@@ -59,20 +260,20 @@
         <section class="card">
           <div class="card-head">
             <div>
-              <h2 class="card-title">蜂群角色预设（自由混搭模型）</h2>
-              <p class="card-sub">为不同分工配置专属 Magpie 模型、推理强度、读写权限和工作区隔离模式。</p>
+              <h2 class="card-title">按角色覆盖模型预设</h2>
+              <p class="card-sub">除模型选择可自由混搭外，其余编排行为完全遵循原生蜂群。</p>
             </div>
             <button id="btn-add-role" type="button" class="btn btn-ghost btn-sm">+ 新增角色</button>
           </div>
           <div id="new-role-row" class="inline-add hidden">
-            <input id="new-role-name" type="text" class="input" placeholder="输入小写角色名，如 tester / security">
+            <input id="new-role-name" type="text" class="input mono" placeholder="输入小写角色名，如 tester">
             <button id="btn-confirm-role" type="button" class="btn btn-primary btn-sm">添加</button>
             <button id="btn-cancel-role" type="button" class="btn btn-ghost btn-sm">取消</button>
           </div>
           <div id="roles-list" class="stack"></div>
           <div class="action-bar">
-            <button id="btn-save-presets" type="button" class="btn btn-primary">保存配置</button>
-            <button id="btn-send-to-chat" type="button" class="btn btn-secondary">发送配模到对话</button>
+            <button id="btn-save-presets" type="button" class="btn btn-primary btn-sm">保存配置</button>
+            <button id="btn-send-to-chat" type="button" class="btn btn-secondary btn-sm">发送配模到对话</button>
           </div>
         </section>
 
@@ -80,122 +281,26 @@
           <div class="card-head">
             <div>
               <h2 class="card-title">本机渠道配额概览</h2>
-              <p class="card-sub" id="quota-subtitle">来自 Magpie 网关缓存</p>
+              <p class="card-sub">来自本机 Magpie 网关缓存</p>
             </div>
           </div>
           <div id="quotas-list" class="quota-grid"></div>
         </section>
       </section>
 
-      <!-- Tab 2: Swarm & Workers -->
-      <section id="panel-swarm" class="panel" role="tabpanel">
-        <section class="card">
-          <div class="card-head">
-            <div class="field grow">
-              <span class="field-label">当前蜂群会话</span>
-              <select id="swarm-select" class="select"></select>
+      <!-- 6. Raw -->
+      <section id="panel-raw" class="panel" role="tabpanel">
+        <div class="card">
+          <div class="raw-toolbar">
+            <div class="segmented" role="group">
+              <button type="button" data-raw="members" class="seg-btn active">members.json</button>
+              <button type="button" data-raw="board" class="seg-btn">board.jsonl</button>
+              <button type="button" data-raw="view" class="seg-btn">view.json</button>
             </div>
-            <button id="btn-toggle-new-swarm" type="button" class="btn btn-ghost btn-sm">+ 新建蜂群</button>
+            <button id="btn-raw-copy" type="button" class="btn btn-ghost btn-sm">复制</button>
           </div>
-
-          <div id="new-swarm-form" class="subform hidden">
-            <div class="grid-2">
-              <label class="field">
-                <span class="field-label">蜂群标题</span>
-                <input id="new-swarm-title" type="text" class="input" placeholder="例如：多模型代码审查">
-              </label>
-              <label class="field">
-                <span class="field-label">工作区路径（默认当前打开目录）</span>
-                <input id="new-swarm-cwd" type="text" class="input mono" placeholder="自动读取当前工作区">
-              </label>
-            </div>
-            <div class="action-bar">
-              <button id="btn-create-swarm" type="button" class="btn btn-primary btn-sm">创建并选中</button>
-              <button id="btn-cancel-swarm" type="button" class="btn btn-ghost btn-sm">取消</button>
-            </div>
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="card-head">
-            <div>
-              <h2 class="card-title">添加并启动 Worker</h2>
-              <p class="card-sub">点击角色预设一键填入配模，或自由选择任意 Magpie 模型。</p>
-            </div>
-          </div>
-
-          <div id="role-chips" class="chips"></div>
-
-          <div class="grid-2">
-            <label class="field">
-              <span class="field-label">Worker 名称</span>
-              <input id="add-worker-name" type="text" class="input mono" placeholder="如 architect / coder / reviewer">
-            </label>
-            <label class="field">
-              <span class="field-label">角色标签</span>
-              <input id="add-worker-role" type="text" class="input mono" placeholder="worker">
-            </label>
-          </div>
-
-          <div class="grid-2">
-            <label class="field">
-              <span class="field-label">Magpie 模型</span>
-              <select id="add-worker-model" class="select"></select>
-            </label>
-            <label class="field">
-              <span class="field-label">推理强度</span>
-              <select id="add-worker-effort" class="select"></select>
-            </label>
-          </div>
-
-          <div class="grid-2">
-            <label class="field">
-              <span class="field-label">工具权限</span>
-              <select id="add-worker-mode" class="select">
-                <option value="readonly">readonly（只读检索）</option>
-                <option value="readwrite">readwrite（可读写与执行）</option>
-              </select>
-            </label>
-            <label class="field">
-              <span class="field-label">工作区模式</span>
-              <select id="add-worker-workspace" class="select">
-                <option value="inherit">inherit（共享工作区）</option>
-                <option value="worktree">worktree（独立 Git 分支）</option>
-              </select>
-            </label>
-          </div>
-
-          <label class="field">
-            <span class="field-label">任务说明（Brief）</span>
-            <textarea id="add-worker-brief" class="textarea" rows="3" placeholder="描述该 Worker 负责的文件范围、验收标准与汇报要求…"></textarea>
-          </label>
-
-          <div class="action-bar">
-            <button id="btn-add-worker" type="button" class="btn btn-primary">启动 Worker</button>
-          </div>
-        </section>
-
-        <section class="stack" id="workers-list"></section>
-      </section>
-
-      <!-- Tab 3: Board -->
-      <section id="panel-board" class="panel" role="tabpanel">
-        <section class="card board-card">
-          <div class="card-head">
-            <div>
-              <h2 class="card-title" id="board-title">共享消息板</h2>
-              <p class="card-sub" id="board-sub">选择一个蜂群查看实时协作动态</p>
-            </div>
-          </div>
-          <div id="board-feed" class="board-feed"></div>
-          <div class="composer">
-            <textarea id="board-input" class="textarea" rows="2" placeholder="输入消息发送到消息板，如 @coder 请补充单元测试（按 Ctrl+Enter 发送）"></textarea>
-            <div class="composer-bar">
-              <span class="hint">支持 <code>@worker</code> 或 <code>@all</code> 唤醒等待中的成员</span>
-              <button id="btn-post-board" type="button" class="btn btn-primary btn-sm">发送</button>
-            </div>
-          </div>
-        </section>
+          <pre id="raw-content" class="raw-pre"></pre>
+        </div>
       </section>
     </main>
   </div>

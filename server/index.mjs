@@ -149,24 +149,29 @@ server.registerTool(
   {
     name: 'magpie_swarm_add',
     description:
-      'Add one or more workers (or a sharded group via `tasks` / `n`) running on specific Magpie gateway models (or saved Sidebar role presets) and launch them in parallel.',
+      'Add one or more workers (or `narrator` / `monitor` / sharded `tasks` / `n`) running on specific Magpie/Gemini models (or saved presets) and launch them in parallel.',
     inputSchema: {
       type: 'object',
       properties: {
-        swarm_id: { type: 'string', description: 'Swarm ID created by magpie_swarm_create.' },
+        swarm_id: { type: 'string', description: 'Swarm ID created by magpie_swarm_create (defaults to "default").' },
         name: { type: 'string', description: 'Lowercase worker name (or base name when `n` or `tasks` is set).' },
-        model: { type: 'string', description: 'Exact Magpie gateway model ID (optional if role/default preset is saved).' },
+        model: { type: 'string', description: 'Magpie or antigravity/* model ID (optional if role/default preset is saved).' },
         brief: { type: 'string', description: 'Public assignment posted on the board for this worker.' },
-        role: { type: 'string', description: 'Worker role label (default "worker").' },
+        role: { type: 'string', description: 'Member role: "worker" (default), "narrator", "monitor", or custom role.' },
         mode: {
           type: 'string',
           enum: ['readonly', 'readwrite'],
-          description: 'Tool permission mode: "readonly" (default) or "readwrite".',
+          description: 'Tool permission mode (defaults to "readwrite" for workers, "readonly" for narrator/monitor).',
         },
         workspace: {
           type: 'string',
-          enum: ['inherit', 'worktree'],
-          description: '"inherit" shares `cwd` (use for readers/verifiers); "worktree" creates an isolated git worktree (use for parallel editors).',
+          enum: ['inherit', 'share', 'branch', 'worktree'],
+          description: '"inherit" shares `cwd`; "share" (or "worktree") creates a git worktree; "branch" creates an isolated git clone.',
+        },
+        channels: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional channel names to subscribe this worker to.',
         },
         cwd: { type: 'string', description: 'Optional workspace directory override.' },
         reasoning_effort: { type: 'string', description: 'Optional reasoning effort supported by the selected model.' },
@@ -179,10 +184,53 @@ server.registerTool(
         },
         n: { type: 'integer', description: 'Optional homogeneous copy count spawning `<name>-1..n`.' },
       },
-      required: ['swarm_id', 'name', 'brief'],
+      required: ['name', 'brief'],
     },
   },
   async (args) => manager.addWorker(args),
+);
+
+server.registerTool(
+  {
+    name: 'magpie_swarm_title',
+    description: 'Set or rename the title of a swarm.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        swarm_id: { type: 'string', description: 'Swarm ID.' },
+        title: { type: 'string', description: 'New swarm title.' },
+      },
+      required: ['swarm_id', 'title'],
+    },
+  },
+  async (args) => manager.setTitle(args),
+);
+
+server.registerTool(
+  {
+    name: 'magpie_swarm_channel',
+    description: 'Create, subscribe, unsubscribe, list, or archive swarm channels.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        swarm_id: { type: 'string', description: 'Swarm ID.' },
+        op: {
+          type: 'string',
+          enum: ['create', 'subscribe', 'unsubscribe', 'list', 'archive'],
+          description: 'Channel operation.',
+        },
+        channel: { type: 'string', description: 'Channel name (lowercase [a-z][a-z0-9-]{0,23}, not main/all/here).' },
+        topic: { type: 'string', description: 'Optional channel topic (for create).' },
+        members: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Member names (for subscribe/unsubscribe).',
+        },
+      },
+      required: ['swarm_id', 'op'],
+    },
+  },
+  async (args) => manager.manageChannel(args),
 );
 
 server.registerTool(
@@ -203,13 +251,14 @@ server.registerTool(
 server.registerTool(
   {
     name: 'magpie_swarm_post',
-    description: 'Post a message onto the swarm board and wake any @mentioned waiting workers.',
+    description: 'Post a message onto the swarm board (optionally in a channel) and wake any @mentioned waiting workers.',
     inputSchema: {
       type: 'object',
       properties: {
         swarm_id: { type: 'string', description: 'Swarm ID.' },
-        text: { type: 'string', description: 'Message text (use @<worker> or @all to wake workers).' },
+        text: { type: 'string', description: 'Message text (use @<worker>, @all, or @#<channel> to wake members).' },
         from: { type: 'string', description: 'Sender name (default "coordinator").' },
+        channel: { type: 'string', description: 'Target channel (defaults to "main").' },
       },
       required: ['swarm_id', 'text'],
     },
@@ -220,13 +269,15 @@ server.registerTool(
 server.registerTool(
   {
     name: 'magpie_swarm_board',
-    description: 'Read messages from the swarm board after sequence number `since`.',
+    description: 'Read messages from the swarm board after sequence number `since` (with optional channel filter and status table).',
     inputSchema: {
       type: 'object',
       properties: {
         swarm_id: { type: 'string', description: 'Swarm ID.' },
         since: { type: 'integer', description: 'Return posts with seq > since (default 0).' },
         limit: { type: 'integer', description: 'Max posts to return (default 100, max 500).' },
+        channel: { type: 'string', description: 'Optional channel filter ("*" for all, "main", or channel name).' },
+        status: { type: 'boolean', description: 'Include live member status table when true.' },
       },
       required: ['swarm_id'],
     },
@@ -247,6 +298,10 @@ server.registerTool(
           type: 'string',
           enum: ['any_post', 'mention_coordinator', 'idle'],
           description: 'Condition to wait for (default "any_post").',
+        },
+        mentions_only: {
+          type: 'boolean',
+          description: 'When true with wait_for="any_post", wake only on @coordinator or @all.',
         },
         timeout_seconds: { type: 'number', description: 'Timeout in seconds (default 60, max 300).' },
       },

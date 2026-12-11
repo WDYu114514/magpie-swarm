@@ -2,23 +2,25 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const ROLE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,23}$/;
+const VALID_WORKSPACES = new Set(['inherit', 'share', 'branch', 'worktree']);
 
 export function createDefaultPresets() {
   return {
     default_model: '',
     default_reasoning_effort: '',
     roles: {
-      architect: { model: '', reasoning_effort: '', mode: 'readonly', workspace: 'inherit' },
-      coder: { model: '', reasoning_effort: '', mode: 'readwrite', workspace: 'worktree' },
-      reviewer: { model: '', reasoning_effort: '', mode: 'readonly', workspace: 'inherit' },
-      researcher: { model: '', reasoning_effort: '', mode: 'readonly', workspace: 'inherit' },
+      worker: { model: '', reasoning_effort: '', mode: 'readwrite', workspace: 'inherit' },
+      verifier: { model: '', reasoning_effort: '', mode: 'readonly', workspace: 'inherit' },
+      narrator: { model: '', reasoning_effort: '', mode: 'readonly', workspace: 'inherit' },
+      monitor: { model: '', reasoning_effort: '', mode: 'readonly', workspace: 'inherit' },
     },
   };
 }
 
 function normalizeRoleEntry(raw = {}) {
   const mode = raw.mode === 'readwrite' ? 'readwrite' : 'readonly';
-  const workspace = raw.workspace === 'worktree' ? 'worktree' : 'inherit';
+  const rawWs = String(raw.workspace || 'inherit');
+  const workspace = VALID_WORKSPACES.has(rawWs) ? rawWs : 'inherit';
   return {
     model: typeof raw.model === 'string' ? raw.model.trim() : '',
     reasoning_effort: typeof raw.reasoning_effort === 'string' ? raw.reasoning_effort.trim() : '',
@@ -47,7 +49,7 @@ export function normalizePresets(raw = {}) {
     if (entry && entry.mode !== undefined && entry.mode !== 'readonly' && entry.mode !== 'readwrite') {
       throw new Error(`Invalid preset mode "${entry.mode}" for role "${cleanKey}"`);
     }
-    if (entry && entry.workspace !== undefined && entry.workspace !== 'inherit' && entry.workspace !== 'worktree') {
+    if (entry && entry.workspace !== undefined && !VALID_WORKSPACES.has(entry.workspace)) {
       throw new Error(`Invalid preset workspace "${entry.workspace}" for role "${cleanKey}"`);
     }
     next.roles[cleanKey] = normalizeRoleEntry(entry);
@@ -93,13 +95,18 @@ export function resolvePresetForRole(presets, roleName) {
   const normalized = presets || createDefaultPresets();
   const key = String(roleName || '').trim().toLowerCase();
   const roleEntry = key && normalized.roles ? normalized.roles[key] : null;
+  const fallbackWorker = normalized.roles?.worker || null;
   const model = (roleEntry && roleEntry.model) || normalized.default_model || '';
   const reasoning_effort =
     (roleEntry && roleEntry.reasoning_effort) || normalized.default_reasoning_effort || '';
+  const defaultMode =
+    key === 'narrator' || key === 'monitor' || key === 'verifier' || key === 'reviewer'
+      ? 'readonly'
+      : fallbackWorker?.mode || 'readwrite';
   return {
     model,
     reasoning_effort,
-    mode: roleEntry?.mode || 'readonly',
+    mode: roleEntry?.mode || defaultMode,
     workspace: roleEntry?.workspace || 'inherit',
   };
 }

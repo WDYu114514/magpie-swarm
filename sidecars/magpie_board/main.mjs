@@ -46,8 +46,12 @@ for (const route of handlers.staticRoutes) {
 app.api('/api/bootstrap', () => handlers.getBootstrap(), 'GET');
 app.api('/api/swarms', () => handlers.getSwarms(), 'GET');
 app.api('/api/swarm', (data) => handlers.getSwarm(data), 'GET');
+app.api('/api/swarm/raw', (data) => handlers.getSwarmRaw(data), 'GET');
 app.api('/api/presets', (data) => handlers.postPresets(data), 'POST');
 app.api('/api/swarms/create', (data) => handlers.postCreateSwarm(data), 'POST');
+app.api('/api/swarms/title', (data) => handlers.postSetTitle(data), 'POST');
+app.api('/api/swarms/channel', (data) => handlers.postChannel(data), 'POST');
+app.api('/api/swarms/feedback', (data) => handlers.postFeedback(data), 'POST');
 app.api('/api/swarms/add', (data) => handlers.postAddWorker(data), 'POST');
 app.api('/api/swarms/post', (data) => handlers.postMessage(data), 'POST');
 app.api('/api/swarms/model', (data) => handlers.postSetModel(data), 'POST');

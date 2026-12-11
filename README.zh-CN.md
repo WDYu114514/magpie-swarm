@@ -2,7 +2,7 @@
 
 **简体中文** | [English](./README.md)
 
-一个用于 Antigravity 的零外部依赖插件，让 Antigravity（无论独立使用还是配合原生 `/swarm`）都能够发现本机 [Magpie](https://usemagpie.ai) 网关的模型与剩余配额，并指定任意本机 Magpie 网关模型运行单次子智能体或并行多模型蜂群（Swarm）。
+一个用于 Antigravity 的零外部依赖插件（`native-swarm-parity` 分支）：**除模型选择保留本机 [Magpie](https://usemagpie.ai) 网关全模型 + Antigravity 原生 Gemini（`antigravity/*`）自由混搭外，其余能力与侧边栏 UI 全面对齐 Antigravity 原生蜂群（`/swarm`）**。
 
 ## 安装
 
@@ -18,60 +18,38 @@ Windows PowerShell：
 git clone https://github.com/WDYu114514/magpie-swarm.git "$HOME\.gemini\config\plugins\magpie-swarm"
 ```
 
-## 架构与文件说明
+## 架构与原生对齐能力
 
-- **`plugin.json` / `assets/logo.svg`**：插件清单与图标。
-- **`mcp_config.json`**：注册零依赖 stdio MCP 服务端（`node`），按 `PLUGIN_ROOT`、当前工作目录或 `~/.gemini/config/plugins/magpie-swarm/server/index.mjs` 顺序解析入口。
-- **`server/index.mjs`**：MCP 工具注册入口，通过标准输入输出 JSON-RPC 2.0（`server/protocol.mjs`）暴露 11 个工具。
-- **`server/native-models.mjs`**：Antigravity 原生内置 Gemini 模型目录（`antigravity/inherit`、`antigravity/pro`、`antigravity/flash`、`antigravity/flash_lite`），支持与 Magpie 网关模型混合编排。
-- **`server/presets.mjs`**：持久化默认模型与角色预设（`presets.json`），在 MCP 服务端与侧边栏 UI 之间实时共享。
-- **`server/magpie-client.mjs`**：Magpie HTTP 客户端，对接 `/api/hello`、`/v1/models`、`/v1/magpie/quotas`、`/v1/magpie/route` 与 `/v1/chat/completions`（支持 `X-Magpie-Session` 路由追踪与配额错误识别）。
-- **`server/worker-tools.mjs`**：工作区沙箱工具（`readonly` 模式提供 `read_file`、`list_dir`、`search_text`、`post_board`、`read_board`；`readwrite` 模式额外开放 `write_file`、`edit_file`、`run_command`）。
-- **`server/swarm-manager.mjs`**：并行蜂群调度器，持久化保存 `board.jsonl`、`members.json` 与各 worker 会话历史，支持 `@mention` 唤醒、事件驱动等待、`git worktree` 隔离以及保留上下文热切换模型。
-- **`sidecars/magpie_board/`**：Antigravity 侧边栏可视化面板（Sidecar），提供按渠道分组的下拉选模、角色预设管理、配额概览、Worker 状态与内联热切模以及实时消息板。
-- **`skills/magpie-swarm/SKILL.md` 与 `rules/AGENTS.md`**：指导 Agent 按配额选择模型、隔离工作区以及在配额耗尽时热切换模型。
+- **`server/index.mjs`**：通过 stdio JSON-RPC 2.0 暴露 **13 个 MCP 工具**。
+- **`server/channels.mjs`**：完整对齐原生蜂群的频道可见性与 `@name` / `@all` / `@#channel` 唤醒规则。
+- **`server/native-models.mjs`**：Antigravity 原生内置 Gemini 目录（`antigravity/inherit`、`antigravity/pro`、`antigravity/flash`、`antigravity/flash_lite`）。
+- **`server/presets.mjs`**：持久化默认模型与角色预设（`worker`、`verifier`、`narrator`、`monitor`），与侧边栏实时共享。
+- **`server/worker-tools.mjs`**：支持普通 Worker 工具（默认 `readwrite`，含 `add_helper`/`kill_helper` 子助手管理）与 Narrator 专用只读/写 `view.json` 工具（硬禁止 `post_board` 与代码修改）。
+- **`server/swarm-manager.mjs`**：完整实现 `coordinator`、`narrator`（自动维护总览 `view.json` 与 `@narrator user feedback:`）、零轮询开销的 `monitor`（`[stall]` 巡检与 `[done]` 自动休眠）、多频道、`inherit`/`share`（Worktree）/`branch`（独立 Clone）三种工作区、永久 `kill` 名字保留及热切模型。
+- **`sidecars/magpie_board/`**：6 页签原生风格侧边栏 UI——**总览**、**消息板**（搜索/筛选/频道/分组引用）、**成员**（隐藏已终止开关/原生对话跳转/内联切模）、**图谱**（SVG `@mention` 关系图 + 回放滑块）、**选模**（原生 Gemini + Magpie 配额下拉框）与 **原始**（`members.json`/`board.jsonl`/`view.json`）。
 
-## 侧边栏可视化面板（Sidecar）
-
-在 Antigravity 侧边栏打开 **Magpie Swarm** 面板即可：
-- 通过按渠道分组的下拉框为默认子智能体及各角色（`architect`、`coder`、`reviewer`、`researcher` 或自定义角色）自由选配 Magpie 模型与推理强度，选项上直接显示剩余配额。
-- 点击 **保存配置** 写入共享 `presets.json`，或点击 **发送配模到对话** 将当前角色配模直接发送给当前会话的 Agent。
-- 可视化新建蜂群、点击角色预设快速启动 Worker、实时查看步数/Tokens/实际路由，并在界面上直接对单个 Worker 热切模型、Kill 或在消息板上 `@` 成员。
-
-## MCP 工具列表
+## MCP 工具列表（13 个）
 
 | 工具名 | 说明 |
 |---|---|
-| `magpie_models` | 列出本机 Magpie 网关可用模型及各提供商剩余配额。 |
-| `magpie_subagent_run` | 使用任意 Magpie 网关模型运行单次子智能体，返回回复、实际路由与 token 用量。 |
-| `magpie_swarm_create` | 初始化一个新的 Magpie 并行蜂群会话与共享消息板。 |
-| `magpie_swarm_add` | 添加单个或一组（`n` / `tasks`）指定 Magpie 模型的 worker 并立即并行启动。 |
-| `magpie_swarm_status` | 查看各成员状态（`working`/`waiting`/`error`/`killed`）、用量与路由信息。 |
-| `magpie_swarm_post` | 向共享消息板发送消息并唤醒被 `@` 提及的 worker。 |
-| `magpie_swarm_board` | 读取序号 `since` 之后的消息板内容。 |
-| `magpie_swarm_wait` | 事件驱动等待 `any_post`、`mention_coordinator` 或全体 `idle`。 |
-| `magpie_swarm_model` | 为 `waiting` 或 `error` 状态的 worker 热切换 Magpie 模型并保留历史继续执行。 |
-| `magpie_swarm_kill` | 终止指定 worker（或分片组）并按需清理对应的 `git worktree`。 |
+| `magpie_models` | 列出 `antigravity/*` 原生 Gemini 与 Magpie 网关可用模型、剩余配额及当前预设。 |
 | `magpie_presets` | 读取或更新与侧边栏 UI 共享的默认模型及角色预设。 |
-
-## 可选环境变量
-
-- `MAGPIE_BASE_URL`：覆盖 Magpie 网关地址（默认读取 `~/.config/magpie/gateway.json` 的 `url`，否则回退到 `http://127.0.0.1:3425`）。
-- `MAGPIE_API_KEY`：当网关开启鉴权时传入的 Bearer Token。
-- `MAGPIE_SWARM_STATE_DIR`：覆盖蜂群持久化状态目录（默认 `~/.gemini/antigravity/plugin_data/magpie-swarm`）。
+| `magpie_subagent_run` | 运行单次子智能体（Magpie 模型直接执行，`antigravity/*` 返回原生路由提示）。 |
+| `magpie_swarm_create` | 初始化蜂群会话（含 `coordinator`、频道注册表与共享消息板）。 |
+| `magpie_swarm_title` | 设置或修改蜂群标题。 |
+| `magpie_swarm_channel` | 管理频道：`create`、`subscribe`、`unsubscribe`、`list`、`archive`。 |
+| `magpie_swarm_add` | 添加 `worker`、`narrator`、`monitor` 或 `tasks`/`n` 分片组，支持 `inherit`/`share`/`branch`。 |
+| `magpie_swarm_status` | 查看成员排序状态、频道订阅、未读数、步数、Tokens 与实际路由。 |
+| `magpie_swarm_post` | 向 `main` 或指定频道发消息，唤醒 `@name` / `@all` / `@#channel` 及 `narrator`。 |
+| `magpie_swarm_board` | 读取消息板，支持 `channel` 过滤及 `status: true` 状态表。 |
+| `magpie_swarm_wait` | 事件驱动等待 `any_post`（含 `mentions_only`）、`mention_coordinator` 或 `idle`。 |
+| `magpie_swarm_model` | 为 `waiting` 或 `error` 状态的 Magpie Worker 保留上下文热切换模型。 |
+| `magpie_swarm_kill` | 永久终止成员（禁止复用已 kill 名称）并按需清理 `share`/`branch` 副本。 |
 
 ## 本地验证
 
-运行自动化测试套件（使用本地 Mock HTTP 服务，无外部依赖）：
-
 ```sh
 npm test
-```
-
-或直接执行：
-
-```sh
-node --test tests/magpie-swarm.test.mjs
 ```
 
 ## 许可证
