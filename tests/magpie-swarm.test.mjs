@@ -392,8 +392,9 @@ test('MCP stdio subprocess launched via mcp_config.json exposes all 11 tools and
     const modelsCall = await rpc(3, 'tools/call', { name: 'magpie_models', arguments: { include_quotas: true } });
     assert.equal(modelsCall.result.isError, false);
     const modelsParsed = JSON.parse(modelsCall.result.content[0].text);
-    assert.equal(modelsParsed.count, 1);
-    assert.equal(modelsParsed.models[0].id, 'auto/test-model');
+    assert.equal(modelsParsed.count, 5);
+    assert.ok(modelsParsed.models.some((m) => m.id === 'antigravity/pro' && m.native === true));
+    assert.ok(modelsParsed.models.some((m) => m.id === 'auto/test-model'));
     assert.equal(modelsParsed.quotas[0].provider, 'test');
 
     const setPresetCall = await rpc(4, 'tools/call', {
@@ -488,13 +489,60 @@ test('Presets fallback, listSwarms, cross-process reload, and sidecar handlers w
 
     // Cross-process reload: Sidecar manager sees swarm & posts written by MCP manager
     const boot = await handlers.getBootstrap();
-    assert.equal(boot.models.length, 2);
+    assert.equal(boot.models.length, 6);
+    assert.ok(boot.models.some((m) => m.id === 'antigravity/flash' && m.native === true));
     assert.equal(boot.swarms.length, 1);
     assert.equal(boot.swarms[0].swarm_id, 'sc-swarm');
 
+    // Antigravity native Gemini model routing in MCP manager (no nativeLauncher)
+    const nativeOneShot = await mcpManager.runOneShot({ model: 'antigravity/pro', prompt: 'Check design', cwd: ws });
+    assert.equal(nativeOneShot.backend, 'antigravity_native');
+    assert.equal(nativeOneShot.native_tier, 'pro');
+
+    const nativeAddMcp = await mcpManager.addWorker({
+      swarm_id: 'sc-swarm',
+      name: 'gemini-plan',
+      model: 'antigravity/flash',
+      brief: 'Plan with native Gemini',
+    });
+    assert.equal(nativeAddMcp.backend, 'antigravity_native');
+    assert.equal(nativeAddMcp.native_tier, 'flash');
+
+    // Antigravity native Gemini model launch via Sidecar nativeLauncher
+    const nativeLaunchedCalls = [];
+    const sidecarWithLauncher = new SwarmManager({
+      client,
+      stateDir,
+      nativeLauncher: async (info) => {
+        nativeLaunchedCalls.push(info);
+        return { conversation_id: 'conv-native-1' };
+      },
+    });
+    const nativeSidecarHandlers = createSidecarHandlers({
+      client,
+      manager: sidecarWithLauncher,
+      staticDir: path.join(PLUGIN_ROOT, 'sidecars', 'magpie_board'),
+    });
+    const nativeAdded = await nativeSidecarHandlers.postAddWorker({
+      swarm_id: 'sc-swarm',
+      name: 'gemini-arch',
+      model: 'antigravity/flash',
+      brief: 'Inspect architecture natively',
+      cwd: pathToFileURL(ws).href,
+    });
+    assert.equal(nativeAdded.added[0].backend, 'antigravity');
+    assert.equal(nativeAdded.added[0].conversation_id, 'conv-native-1');
+    assert.equal(nativeLaunchedCalls[0].tier, 'flash');
+    await assert.rejects(
+      () => nativeSidecarHandlers.postSetModel({ swarm_id: 'sc-swarm', name: 'gemini-arch', model: 'auto/arch-model' }),
+      /不能直接热切换/,
+    );
+    sidecarWithLauncher.shutdown();
+
     const snap = handlers.getSwarm({ swarm_id: 'sc-swarm', since: 0 });
-    assert.equal(snap.status.members.length, 1);
-    assert.equal(snap.status.members[0].model, 'qwen/rev-model');
+    assert.equal(snap.status.members.length, 2);
+    assert.equal(snap.status.members.find((m) => m.name === 'reviewer').model, 'qwen/rev-model');
+    assert.equal(snap.status.members.find((m) => m.name === 'gemini-arch').backend, 'antigravity');
     assert.ok(snap.board.posts.some((p) => p.agent === 'reviewer' && p.text.includes('qwen/rev-model')));
 
     // Post board message, hot-swap model, and kill via Sidecar handlers
@@ -597,7 +645,8 @@ test('sidecar.json is valid and magpie_board main.mjs boots via sidecar_sdk', as
     assert.equal(bootRes.status, 200);
 
     const bootJson = await bootRes.json();
-    assert.equal(bootJson.models[0].id, 'auto/boot-model');
+    assert.equal(bootJson.models[0].id, 'antigravity/inherit');
+    assert.ok(bootJson.models.some((m) => m.id === 'auto/boot-model'));
   } finally {
     child.kill();
     await gateway.close();

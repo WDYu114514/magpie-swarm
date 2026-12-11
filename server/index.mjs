@@ -1,4 +1,5 @@
 import { MagpieClient } from './magpie-client.mjs';
+import { NATIVE_MODELS } from './native-models.mjs';
 import { McpStdioServer } from './protocol.mjs';
 import { SwarmManager } from './swarm-manager.mjs';
 
@@ -36,23 +37,31 @@ server.registerTool(
           type: 'boolean',
           description: 'Pass ?kept=1 to /v1/magpie/quotas for instant cached readings (default true).',
         },
+        include_native: {
+          type: 'boolean',
+          description: 'Include Antigravity built-in Gemini models (`antigravity/*`, default true).',
+        },
       },
     },
   },
   async (args) => {
     const includeQuotas = args.include_quotas !== false;
     const keptQuotas = args.kept_quotas !== false;
+    const includeNative = args.include_native !== false;
     const providerFilter = args.provider ? String(args.provider).trim().toLowerCase() : '';
 
     const [helloRes, modelsRes, quotasRes] = await Promise.all([
       client.getHello().catch((err) => ({ error: err.message })),
-      client.listModels({ kind: args.kind }),
+      client.listModels({ kind: args.kind }).catch((err) => ({ error: err.message, data: [] })),
       includeQuotas
         ? client.getQuotas({ kept: keptQuotas }).catch((err) => ({ error: err.message }))
         : Promise.resolve(null),
     ]);
 
     let models = Array.isArray(modelsRes?.data) ? modelsRes.data : [];
+    if (includeNative) {
+      models = [...NATIVE_MODELS, ...models];
+    }
     if (providerFilter) {
       models = models.filter(
         (m) =>
@@ -70,6 +79,8 @@ server.registerTool(
         id: m.id,
         owned_by: m.owned_by,
         display_name: m.display_name,
+        native: Boolean(m.native),
+        native_tier: m.native_tier || undefined,
         reasoning: m.reasoning,
         reasoning_levels: m.reasoning_levels,
         context_window: m.context_window,

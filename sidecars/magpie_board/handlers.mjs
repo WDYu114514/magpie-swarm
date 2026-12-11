@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { NATIVE_MODELS, isNativeModel } from '../../server/native-models.mjs';
 
 function resolveCwdInput(rawCwd) {
   if (!rawCwd || typeof rawCwd !== 'string') return undefined;
@@ -39,17 +40,19 @@ export function createSidecarHandlers({ client, manager, staticDir }) {
         client.getQuotas({ kept: true }).catch((err) => ({ error: err.message, data: [] })),
       ]);
 
-      const models = Array.isArray(modelsRes?.data)
+      const gatewayModels = Array.isArray(modelsRes?.data)
         ? modelsRes.data.map((m) => ({
             id: m.id,
             owned_by: m.owned_by,
             display_name: m.display_name || m.id,
+            native: false,
             reasoning: Boolean(m.reasoning),
             reasoning_levels: Array.isArray(m.reasoning_levels) ? m.reasoning_levels : [],
             context_window: m.context_window || null,
             max_output_tokens: m.max_output_tokens || null,
           }))
         : [];
+      const models = [...NATIVE_MODELS, ...gatewayModels];
 
       const quotas = Array.isArray(quotasRes?.data) ? quotasRes.data : [];
 
@@ -108,6 +111,24 @@ export function createSidecarHandlers({ client, manager, staticDir }) {
     },
 
     async postSetModel(data = {}) {
+      const swarmId = String(data.swarm_id || '').trim();
+      const workerName = String(data.name || '').trim().toLowerCase();
+      const nextModel = String(data.model || '').trim();
+      if (swarmId && workerName) {
+        const status = manager.getStatus({ swarm_id: swarmId });
+        const member = status.members.find((m) => m.name === workerName);
+        if (member) {
+          const isWorkerNative = member.backend === 'antigravity' || isNativeModel(member.model);
+          const isNextNative = isNativeModel(nextModel);
+          if (isWorkerNative !== isNextNative) {
+            throw new Error(
+              isWorkerNative
+                ? 'Antigravity 原生会话 Worker 不能直接热切换到 Magpie 网关模型，请新建 Magpie Worker。'
+                : 'Magpie 网关 Worker 不能热切换到 Antigravity 原生模型，请新建 Antigravity 原生 Worker。',
+            );
+          }
+        }
+      }
       return manager.setModel(data);
     },
 

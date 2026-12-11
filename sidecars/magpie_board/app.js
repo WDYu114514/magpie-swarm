@@ -115,6 +115,7 @@
 
   function modelProviderKey(model) {
     const id = String(model.id || '');
+    if (model.native || id.startsWith('antigravity/')) return 'antigravity';
     if (id.startsWith('auto/') || id.startsWith('group/')) return 'routing';
     const slash = id.indexOf('/');
     return slash > 0 ? id.slice(0, slash) : (model.owned_by || 'other');
@@ -137,6 +138,8 @@
     }
 
     const sortedKeys = Array.from(groups.keys()).sort((a, b) => {
+      if (a === 'antigravity') return -1;
+      if (b === 'antigravity') return 1;
       if (a === 'routing') return -1;
       if (b === 'routing') return 1;
       return a.localeCompare(b);
@@ -144,14 +147,22 @@
 
     for (const key of sortedKeys) {
       const og = document.createElement('optgroup');
-      const quotaHint = key === 'routing' ? '自动路由与回退' : findQuotaSummary(key);
-      og.label = quotaHint ? `${key} (${quotaHint})` : key;
+      if (key === 'antigravity') {
+        og.label = 'Antigravity 原生 Gemini（内置额度）';
+      } else {
+        const quotaHint = key === 'routing' ? '自动路由与回退' : findQuotaSummary(key);
+        og.label = quotaHint ? `${key} (${quotaHint})` : key;
+      }
       for (const m of groups.get(key)) {
         const opt = document.createElement('option');
         opt.value = m.id;
-        const ownedQuota = m.owned_by ? findQuotaSummary(m.owned_by) : '';
-        const suffix = ownedQuota ? ` · ${ownedQuota}` : '';
-        opt.textContent = `${m.id} — ${m.display_name}${suffix}`;
+        if (key === 'antigravity') {
+          opt.textContent = `${m.id} — ${m.display_name}`;
+        } else {
+          const ownedQuota = m.owned_by ? findQuotaSummary(m.owned_by) : '';
+          const suffix = ownedQuota ? ` · ${ownedQuota}` : '';
+          opt.textContent = `${m.id} — ${m.display_name}${suffix}`;
+        }
         og.appendChild(opt);
       }
       selectEl.appendChild(og);
@@ -194,14 +205,16 @@
   }
 
   function renderHeader() {
+    const nativeCount = state.models.filter((m) => m.native || String(m.id || '').startsWith('antigravity/')).length;
+    const magpieCount = state.models.length - nativeCount;
     if (state.gatewayError) {
-      els.gwBadge.textContent = '网关未连接';
-      els.gwBadge.className = 'badge badge-err';
-      els.gwAlert.textContent = `无法连接本机 Magpie 网关 (${state.gateway}): ${state.gatewayError}`;
+      els.gwBadge.textContent = `网关离线 · ${nativeCount} 原生模型可用`;
+      els.gwBadge.className = 'badge badge-warn';
+      els.gwAlert.textContent = `无法连接本机 Magpie 网关 (${state.gateway}): ${state.gatewayError}（仍可使用 antigravity/* 原生 Gemini）`;
       els.gwAlert.classList.remove('hidden');
     } else {
       const ver = state.hello?.version ? `v${state.hello.version}` : '在线';
-      els.gwBadge.textContent = `Magpie ${ver} · ${state.models.length} 模型`;
+      els.gwBadge.textContent = `Magpie ${ver} · ${magpieCount}+${nativeCount} 模型`;
       els.gwBadge.className = 'badge badge-ok';
       els.gwAlert.classList.add('hidden');
     }
@@ -487,6 +500,15 @@
 
       const right = document.createElement('div');
       right.className = 'action-bar';
+      const isNativeWorker = m.backend === 'antigravity' || String(m.model || '').startsWith('antigravity/');
+      if (isNativeWorker && m.conversation_id && window.sidecar?.ui?.toggleConversation) {
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'btn btn-secondary btn-sm';
+        openBtn.textContent = '打开原生对话';
+        openBtn.onclick = () => window.sidecar.ui.toggleConversation(m.conversation_id);
+        right.appendChild(openBtn);
+      }
       if (m.state !== 'killed') {
         const killBtn = document.createElement('button');
         killBtn.type = 'button';
@@ -540,7 +562,7 @@
         card.appendChild(errBox);
       }
 
-      if (m.state !== 'killed' && m.state !== 'working') {
+      if (!isNativeWorker && m.state !== 'killed' && m.state !== 'working') {
         const swap = document.createElement('div');
         swap.className = 'worker-swap';
         const swapSelect = document.createElement('select');
@@ -769,7 +791,7 @@
         '我已在 Magpie Swarm 侧边栏更新了模型配置：',
         `- 默认模型: ${state.presets.default_model || '(未指定)'}${state.presets.default_reasoning_effort ? ` (effort=${state.presets.default_reasoning_effort})` : ''}`,
         roleLines,
-        '后续请按这套 Magpie 模型预设启动子智能体或蜂群（调用 magpie-swarm MCP 工具）。',
+        '后续请按这套混合配模预设运行：antigravity/* 角色走 Antigravity 内置 Gemini（invoke_subagent / 原生 /swarm），其余模型走 magpie-swarm MCP 工具。',
       ].join('\n');
       await window.sidecar.agent.sendMessage(msg);
       showToast('已保存并发送到当前对话');

@@ -46,9 +46,10 @@ magpie_models{include_quotas: true, kept_quotas: true}
 
 The plugin includes an Antigravity Auxiliary Pane sidecar (`[Magpie Swarm](sidecar://magpie-swarm/magpie_board/)`) where the user can visually pick Magpie models via provider-grouped dropdowns, save role presets (`architect`, `coder`, `reviewer`, `researcher`, etc.) to `presets.json`, launch/hot-swap swarm workers, and watch the live board.
 
-- `magpie_models` returns both live models/quotas and the user's current `presets`.
+- `magpie_models` returns both live models/quotas and the user's current `presets`, plus Antigravity built-in Gemini models (`antigravity/inherit`, `antigravity/pro`, `antigravity/flash`, `antigravity/flash_lite`).
 - `magpie_presets` reads or updates `presets.json` from chat.
 - When `model` is omitted in `magpie_subagent_run` or `magpie_swarm_add`, the runtime automatically resolves the matching role preset (by `role` or worker `name`) and falls back to `default_model`.
+- Hybrid routing: if a role resolves to `antigravity/*`, delegate it to Antigravity's built-in `invoke_subagent` (`Model`: `"inherit"|"pro"|"flash"|"flash_lite"`) or native `/swarm`; if it resolves to a Magpie gateway model ID, run it via `magpie_subagent_run` / `magpie_swarm_add`.
 
 ## 6. Using Magpie workers inside native `/swarm`
 

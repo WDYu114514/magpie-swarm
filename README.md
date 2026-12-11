@@ -23,6 +23,7 @@ git clone https://github.com/WDYu114514/magpie-swarm.git "$HOME\.gemini\config\p
 - **`plugin.json` / `assets/logo.svg`**: Plugin manifest and icon.
 - **`mcp_config.json`**: Registers the zero-dependency stdio MCP server (`node`) resolved dynamically via `PLUGIN_ROOT`, CWD, or `~/.gemini/config/plugins/magpie-swarm/server/index.mjs`.
 - **`server/index.mjs`**: MCP tool registry exposing 11 tools over stdio JSON-RPC 2.0 (`server/protocol.mjs`).
+- **`server/native-models.mjs`**: Antigravity built-in Gemini model catalog (`antigravity/inherit`, `antigravity/pro`, `antigravity/flash`, `antigravity/flash_lite`) for hybrid routing.
 - **`server/presets.mjs`**: Persistent default & per-role model presets (`presets.json`) shared between the MCP server and the Sidebar UI.
 - **`server/magpie-client.mjs`**: HTTP client for `/api/hello`, `/v1/models`, `/v1/magpie/quotas`, `/v1/magpie/route`, and `/v1/chat/completions` (with `X-Magpie-Session` tracking and quota-error classification).
 - **`server/worker-tools.mjs`**: Workspace-sandboxed tools for workers (`read_file`, `list_dir`, `search_text`, `post_board`, `read_board`, plus `write_file`, `edit_file`, `run_command` in `readwrite` mode).

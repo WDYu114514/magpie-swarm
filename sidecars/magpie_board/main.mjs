@@ -6,11 +6,30 @@ import { SwarmManager } from '../../server/swarm-manager.mjs';
 import { createSidecarHandlers } from './handlers.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const client = new MagpieClient();
-const manager = new SwarmManager({ client });
-const handlers = createSidecarHandlers({ client, manager, staticDir: __dirname });
-
 const app = new SidecarApp();
+const client = new MagpieClient();
+const manager = new SwarmManager({
+  client,
+  nativeLauncher: async ({ name, tier, brief, cwd, role, mode }) => {
+    const nativeModel = tier === 'inherit' ? 'pro' : tier;
+    const prompt = [
+      `You are swarm worker "${name}" (role: ${role}, mode: ${mode}).`,
+      `Workspace: ${cwd}`,
+      '',
+      brief,
+    ].join('\n');
+    const res = app.startConversation(prompt, { model: nativeModel });
+    const conversationId =
+      res?.conversationId ||
+      res?.conversation_id ||
+      res?.cascadeId ||
+      res?.response?.conversationId ||
+      res?.response?.cascadeId ||
+      null;
+    return { conversation_id: conversationId };
+  },
+});
+const handlers = createSidecarHandlers({ client, manager, staticDir: __dirname });
 
 for (const route of handlers.staticRoutes) {
   if (route.path === '/') {

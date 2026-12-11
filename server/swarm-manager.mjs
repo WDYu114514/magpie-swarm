@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isNativeModel, parseNativeModelTier } from './native-models.mjs';
 import { readPresets, resolvePresetForRole, writePresets } from './presets.mjs';
 import { createWorkerToolkit } from './worker-tools.mjs';
 
@@ -52,13 +53,14 @@ function parseToolArgs(rawArgs) {
  */
 export class SwarmManager extends EventEmitter {
   /**
-   * @param {{ client: import('./magpie-client.mjs').MagpieClient, stateDir?: string }} options
+   * @param {{ client: import('./magpie-client.mjs').MagpieClient, stateDir?: string, nativeLauncher?: Function }} options
    */
-  constructor({ client, stateDir } = {}) {
+  constructor({ client, stateDir, nativeLauncher } = {}) {
     super();
     this.setMaxListeners(100);
     this.client = client;
     this.stateDir = stateDir ? path.resolve(stateDir) : defaultStateDir();
+    this.nativeLauncher = typeof nativeLauncher === 'function' ? nativeLauncher : null;
     this.swarms = new Map();
     this.activeControllers = new Map(); // `${swarmId}:${workerName}` -> AbortController
     this.runningTurns = new Map(); // `${swarmId}:${workerName}` -> Promise
@@ -605,7 +607,26 @@ export class SwarmManager extends EventEmitter {
       throw new Error(`Invalid workspace "${effectiveWorkspace}": must be "inherit" or "worktree"`);
     }
 
-    await this._validateModel(effectiveModel);
+    const isNative = isNativeModel(effectiveModel);
+    const nativeTier = isNative ? parseNativeModelTier(effectiveModel) : null;
+
+    if (isNative && !this.nativeLauncher) {
+      return {
+        backend: 'antigravity_native',
+        model: effectiveModel,
+        native_tier: nativeTier,
+        name: baseName,
+        role: String(role || 'worker'),
+        mode: effectiveMode,
+        workspace: effectiveWorkspace,
+        brief: String(brief).trim(),
+        action_required: `Delegate this worker to Antigravity built-in invoke_subagent (Model: "${nativeTier}") or native /swarm instead of the Magpie HTTP gateway.`,
+      };
+    }
+
+    if (!isNative) {
+      await this._validateModel(effectiveModel);
+    }
 
     let forkMessages = null;
     if (fork) {
@@ -680,6 +701,8 @@ export class SwarmManager extends EventEmitter {
       const member = {
         name: spec.workerName,
         group_prefix: spec.groupPrefix,
+        backend: isNative ? 'antigravity' : 'magpie',
+        conversation_id: null,
         model: effectiveModel,
         reasoning_effort: effectiveEffort ? String(effectiveEffort).trim() : null,
         role: String(role || 'worker'),
@@ -705,30 +728,61 @@ export class SwarmManager extends EventEmitter {
       const post = this._appendBoardPost(swarm, 'coordinator', `@${member.name} ${spec.workerBrief}`);
       member.last_read_seq = post.seq;
 
-      const sysPrompt = this._buildWorkerSystemPrompt(swarm, member);
-      let initialMessages;
-      if (forkMessages && forkMessages.length > 0) {
-        const cloned = JSON.parse(JSON.stringify(forkMessages));
-        if (cloned[0]?.role === 'system') {
-          cloned[0].content = sysPrompt;
-        } else {
-          cloned.unshift({ role: 'system', content: sysPrompt });
+      if (isNative && this.nativeLauncher) {
+        try {
+          const launched = await this.nativeLauncher({
+            swarm_id: swarm.id,
+            name: member.name,
+            model: effectiveModel,
+            tier: nativeTier,
+            brief: spec.workerBrief,
+            cwd: workerWorkspacePath,
+            role: member.role,
+            mode: effectiveMode,
+          });
+          member.conversation_id = launched?.conversation_id || null;
+          member.updated_at = nowIso();
+          this._saveMembers(swarm);
+          this._appendBoardPost(
+            swarm,
+            member.name,
+            `[antigravity_native] Started native conversation (${nativeTier})${member.conversation_id ? `: ${member.conversation_id}` : ''}`,
+          );
+        } catch (launchErr) {
+          member.state = 'error';
+          member.last_error = launchErr?.message || String(launchErr);
+          member.updated_at = nowIso();
+          this._saveMembers(swarm);
+          this._appendBoardPost(swarm, member.name, `@coordinator [error] ${member.last_error}`);
         }
-        cloned.push({ role: 'user', content: `New assignment (#${post.seq}):\n${spec.workerBrief}` });
-        initialMessages = cloned;
       } else {
-        initialMessages = [
-          { role: 'system', content: sysPrompt },
-          { role: 'user', content: `Assignment (#${post.seq}):\n${spec.workerBrief}` },
-        ];
-      }
+        const sysPrompt = this._buildWorkerSystemPrompt(swarm, member);
+        let initialMessages;
+        if (forkMessages && forkMessages.length > 0) {
+          const cloned = JSON.parse(JSON.stringify(forkMessages));
+          if (cloned[0]?.role === 'system') {
+            cloned[0].content = sysPrompt;
+          } else {
+            cloned.unshift({ role: 'system', content: sysPrompt });
+          }
+          cloned.push({ role: 'user', content: `New assignment (#${post.seq}):\n${spec.workerBrief}` });
+          initialMessages = cloned;
+        } else {
+          initialMessages = [
+            { role: 'system', content: sysPrompt },
+            { role: 'user', content: `Assignment (#${post.seq}):\n${spec.workerBrief}` },
+          ];
+        }
 
-      this._saveWorkerMessages(swarm.id, member.name, initialMessages);
-      this._saveMembers(swarm);
-      this._scheduleWorkerTurn(swarm, member, initialMessages);
+        this._saveWorkerMessages(swarm.id, member.name, initialMessages);
+        this._saveMembers(swarm);
+        this._scheduleWorkerTurn(swarm, member, initialMessages);
+      }
 
       spawned.push({
         name: member.name,
+        backend: member.backend,
+        conversation_id: member.conversation_id,
         model: member.model,
         mode: member.mode,
         workspace_mode: member.workspace_mode,
@@ -785,6 +839,8 @@ export class SwarmManager extends EventEmitter {
     const swarm = this._loadSwarm(swarm_id);
     const members = Object.values(swarm.members).map((m) => ({
       name: m.name,
+      backend: m.backend || 'magpie',
+      conversation_id: m.conversation_id || null,
       role: m.role,
       model: m.model,
       reasoning_effort: m.reasoning_effort,
@@ -1023,6 +1079,16 @@ export class SwarmManager extends EventEmitter {
       reasoning_effort !== undefined
         ? reasoning_effort
         : presets.default_reasoning_effort || undefined;
+
+    if (isNativeModel(resolvedModel)) {
+      const tier = parseNativeModelTier(resolvedModel);
+      return {
+        backend: 'antigravity_native',
+        model: resolvedModel,
+        native_tier: tier,
+        action_required: `Use Antigravity built-in invoke_subagent with Model="${tier}" for this antigravity/* model.`,
+      };
+    }
 
     await this._validateModel(resolvedModel);
 

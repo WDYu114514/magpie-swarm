@@ -23,6 +23,7 @@ git clone https://github.com/WDYu114514/magpie-swarm.git "$HOME\.gemini\config\p
 - **`plugin.json` / `assets/logo.svg`**：插件清单与图标。
 - **`mcp_config.json`**：注册零依赖 stdio MCP 服务端（`node`），按 `PLUGIN_ROOT`、当前工作目录或 `~/.gemini/config/plugins/magpie-swarm/server/index.mjs` 顺序解析入口。
 - **`server/index.mjs`**：MCP 工具注册入口，通过标准输入输出 JSON-RPC 2.0（`server/protocol.mjs`）暴露 11 个工具。
+- **`server/native-models.mjs`**：Antigravity 原生内置 Gemini 模型目录（`antigravity/inherit`、`antigravity/pro`、`antigravity/flash`、`antigravity/flash_lite`），支持与 Magpie 网关模型混合编排。
 - **`server/presets.mjs`**：持久化默认模型与角色预设（`presets.json`），在 MCP 服务端与侧边栏 UI 之间实时共享。
 - **`server/magpie-client.mjs`**：Magpie HTTP 客户端，对接 `/api/hello`、`/v1/models`、`/v1/magpie/quotas`、`/v1/magpie/route` 与 `/v1/chat/completions`（支持 `X-Magpie-Session` 路由追踪与配额错误识别）。
 - **`server/worker-tools.mjs`**：工作区沙箱工具（`readonly` 模式提供 `read_file`、`list_dir`、`search_text`、`post_board`、`read_board`；`readwrite` 模式额外开放 `write_file`、`edit_file`、`run_command`）。
