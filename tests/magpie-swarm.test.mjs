@@ -38,7 +38,8 @@ function createMockGateway(handler) {
         raw += chunk.toString('utf8');
       }
       const body = raw ? JSON.parse(raw) : null;
-      const result = await handler({ method: req.method, path: url.pathname, searchParams: url.searchParams, headers: req.headers, body });
+      const result = await handler({ method: req.method, path: url.pathname, searchParams: url.searchParams, headers: req.headers, body, res });
+      if (res.writableEnded || result?.handled) return;
       res.writeHead(result.status || 200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(result.body));
     });
@@ -983,6 +984,217 @@ test('Cross-process swarm discovery, truncated board.jsonl resilience, and sidec
 
     sidecarMgr.shutdown();
     mcpMgr.shutdown();
+  } finally {
+    await gateway.close();
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('MagpieClient handles SSE streaming tool calls, idle timeout, and transient retries without retrying 429', async () => {
+  let sseAttempts = 0;
+  let quotaAttempts = 0;
+  let stallAttempts = 0;
+
+  const gateway = await createMockGateway(async ({ path: reqPath, body, res }) => {
+    if (reqPath !== '/v1/chat/completions') return { status: 404, body: {} };
+
+    if (body.model === 'auto/sse-stream') {
+      sseAttempts += 1;
+      assert.equal(body.stream, true);
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache',
+      });
+      const send = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+      // Send reasoning chunks spaced by 45ms (> idleTimeoutMs=90ms total, < 90ms per gap)
+      send({ id: 'cmpl-1', model: 'served-model', choices: [{ index: 0, delta: { role: 'assistant', reasoning_content: 'thinking...' } }] });
+      await new Promise((r) => setTimeout(r, 45));
+      send({ choices: [{ index: 0, delta: { content: 'Hello ' } }] });
+      await new Promise((r) => setTimeout(r, 45));
+      send({ choices: [{ index: 0, delta: { content: 'world', tool_calls: [{ index: 0, id: 'call_abc', type: 'function', function: { name: 'post_', arguments: '{"te' } }] } }] });
+      await new Promise((r) => setTimeout(r, 45));
+      send({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { name: 'board', arguments: 'xt":"hi"}' } }] }, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } });
+      res.write('data: [DONE]\n\n');
+      res.end();
+      return { handled: true };
+    }
+
+    if (body.model === 'auto/flaky-502') {
+      sseAttempts += 1;
+      if (sseAttempts < 3) {
+        return { status: 502, body: { error: { message: 'OpenCode Go: Post "...": EOF' } } };
+      }
+      return { body: { choices: [{ message: { role: 'assistant', content: 'recovered on attempt 3' } }] } };
+    }
+
+    if (body.model === 'auto/quota-429') {
+      quotaAttempts += 1;
+      return { status: 429, body: { error: { code: 'rate_limit_exceeded', message: 'Quota exhausted' } } };
+    }
+
+    if (body.model === 'auto/hang-idle') {
+      stallAttempts += 1;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write(': keepalive-start\n\n');
+      // Never send further bytes -> triggers idleTimeoutMs quickly
+      return { handled: true };
+    }
+
+    return { status: 404, body: {} };
+  });
+
+  try {
+    const client = new MagpieClient({ baseUrl: gateway.url, retryDelayMs: 10 });
+
+    // 1. SSE multi-chunk reasoning + content + tool_calls keeps resetting idleTimeoutMs
+    const sseRes = await client.chatCompletions({
+      model: 'auto/sse-stream',
+      messages: [{ role: 'user', content: 'hi' }],
+      idleTimeoutMs: 90,
+      timeoutMs: 2000,
+    });
+    assert.equal(sseRes.model, 'served-model');
+    assert.equal(sseRes.choices[0].message.content, 'Hello world');
+    assert.equal(sseRes.choices[0].message.tool_calls[0].id, 'call_abc');
+    assert.equal(sseRes.choices[0].message.tool_calls[0].function.name, 'post_board');
+    assert.equal(sseRes.choices[0].message.tool_calls[0].function.arguments, '{"text":"hi"}');
+    assert.equal(sseRes.usage.total_tokens, 15);
+
+    // 2. Transient 502 retries automatically and succeeds on attempt 3
+    sseAttempts = 0;
+    const retried = await client.chatCompletions({
+      model: 'auto/flaky-502',
+      messages: [{ role: 'user', content: 'retry me' }],
+      maxRetries: 2,
+      retryDelayMs: 10,
+    });
+    assert.equal(sseAttempts, 3);
+    assert.equal(retried.choices[0].message.content, 'recovered on attempt 3');
+
+    // 3. 429 quota error must NOT retry
+    await assert.rejects(
+      () =>
+        client.chatCompletions({
+          model: 'auto/quota-429',
+          messages: [{ role: 'user', content: 'quota' }],
+          maxRetries: 2,
+          retryDelayMs: 10,
+        }),
+      (err) => err.isQuotaError === true && err.status === 429,
+    );
+    assert.equal(quotaAttempts, 1);
+
+    // 4. Stalled SSE stream triggers idleTimeoutMs (instead of waiting for timeoutMs)
+    await assert.rejects(
+      () =>
+        client.chatCompletions({
+          model: 'auto/hang-idle',
+          messages: [{ role: 'user', content: 'hang' }],
+          idleTimeoutMs: 70,
+          timeoutMs: 5000,
+          maxRetries: 0,
+        }),
+      /stalled with no data/i,
+    );
+    assert.equal(stallAttempts, 1);
+  } finally {
+    await gateway.close();
+  }
+});
+
+test('setModel resume merges consecutive user turns with bounded updates and Monitor stays dormant after [done]', async () => {
+  const ws = makeTempDir('magpie-hardening-ws-');
+  const stateDir = makeTempDir('magpie-hardening-state-');
+  const observedPayloads = [];
+
+  const gateway = await createMockGateway(async ({ method, path: reqPath, body }) => {
+    if (reqPath === '/v1/models') {
+      return {
+        body: {
+          object: 'list',
+          data: [
+            { id: 'auto/flaky', owned_by: 'test', display_name: 'Flaky' },
+            { id: 'auto/steady', owned_by: 'test', display_name: 'Steady' },
+          ],
+        },
+      };
+    }
+    if (reqPath === '/v1/magpie/route') return { body: { route: null } };
+    if (method === 'POST' && reqPath === '/v1/chat/completions') {
+      observedPayloads.push(body.messages);
+      if (body.model === 'auto/flaky') {
+        return { status: 429, body: { error: { code: 'quota_exceeded', message: '429 quota' } } };
+      }
+      return { body: { choices: [{ message: { role: 'assistant', content: 'resumed cleanly' } }] } };
+    }
+    return { status: 404, body: {} };
+  });
+
+  try {
+    const client = new MagpieClient({ baseUrl: gateway.url, retryDelayMs: 10 });
+    const manager = new SwarmManager({ client, stateDir, monitorIntervalMs: 60_000 });
+    manager.createSwarm({ swarm_id: 'hardening', title: 'Hardening Test', cwd: ws });
+    manager.manageChannel({ swarm_id: 'hardening', op: 'create', channel: 'other', topic: 'Other' });
+
+    await manager.addWorker({
+      swarm_id: 'hardening',
+      name: 'monitor',
+      role: 'monitor',
+      brief: 'Watch for stalls',
+    });
+    await manager.addWorker({
+      swarm_id: 'hardening',
+      name: 'alice',
+      model: 'auto/flaky',
+      brief: 'Initial task for alice',
+    });
+    await manager.waitForActivity({ swarm_id: 'hardening', since: 0, wait_for: 'idle', timeout_seconds: 5 });
+
+    // Post both an unrelated #other message and an oversized #main message while alice is errored
+    manager.postMessage({ swarm_id: 'hardening', text: 'secret-channel-noise', channel: 'other' });
+    manager.postMessage({ swarm_id: 'hardening', text: `Main update: ${'X'.repeat(2500)}`, channel: 'main' });
+
+    // Resume alice on auto/steady -> should merge user messages (no consecutive role:'user') and omit #other / truncate huge post
+    observedPayloads.length = 0;
+    await manager.setModel({ swarm_id: 'hardening', name: 'alice', model: 'auto/steady', resume: true });
+    await manager.waitForActivity({ swarm_id: 'hardening', since: 0, wait_for: 'idle', timeout_seconds: 5 });
+
+    assert.equal(observedPayloads.length, 1);
+    const sentMsgs = observedPayloads[0];
+    for (let i = 1; i < sentMsgs.length; i++) {
+      assert.notEqual(
+        `${sentMsgs[i - 1].role}:${sentMsgs[i].role}`,
+        'user:user',
+        'must not send consecutive role:user messages',
+      );
+    }
+    const mergedUser = sentMsgs.find((m) => m.role === 'user')?.content || '';
+    assert.ok(!mergedUser.includes('secret-channel-noise'));
+    assert.match(mergedUser, /truncated; use read_board/);
+
+    // Coordinator posts [done] -> monitor goes dormant, late [error] does NOT wake it
+    manager.postMessage({ swarm_id: 'hardening', text: '[done] 已完成全部汇总与交付。', from: 'coordinator' });
+    assert.equal(manager._runMonitorTick('hardening', 'monitor'), null);
+    assert.equal(manager.monitorStates.get('hardening:monitor')?.dormant, true);
+
+    manager.postMessage({
+      swarm_id: 'hardening',
+      text: '@coordinator [error] Request timed out after 180000ms',
+      from: 'alice',
+    });
+    assert.equal(manager.monitorStates.get('hardening:monitor')?.dormant, true);
+    assert.equal(manager._runMonitorTick('hardening', 'monitor'), null);
+    assert.equal(
+      manager.readBoard({ swarm_id: 'hardening' }).posts.some((p) => p.agent === 'monitor'),
+      false,
+    );
+
+    // Explicit @monitor resume clears dormancy
+    manager.postMessage({ swarm_id: 'hardening', text: '@monitor resume', from: 'coordinator' });
+    assert.equal(manager.monitorStates.get('hardening:monitor')?.dormant, false);
+
+    manager.shutdown();
   } finally {
     await gateway.close();
     fs.rmSync(ws, { recursive: true, force: true });

@@ -41,14 +41,85 @@ function nowIso() {
   return new Date().toISOString();
 }
 
-function formatBoardPostsForPrompt(posts) {
-  return posts
-    .map((p) => {
-      const ch = channelOf(p);
-      const chTag = ch !== MAIN ? ` #${ch}` : '';
-      return `[#${p.seq} @${p.agent}${chTag} ${p.time}]\n${p.text}`;
-    })
-    .join('\n\n---\n\n');
+function formatBoardPostsForPrompt(posts, { maxPerPostChars = 0, maxTotalChars = 0 } = {}) {
+  const formatted = posts.map((p) => {
+    const ch = channelOf(p);
+    const chTag = ch !== MAIN ? ` #${ch}` : '';
+    let body = String(p.text || '');
+    if (maxPerPostChars > 0 && body.length > maxPerPostChars) {
+      body = `${body.slice(0, maxPerPostChars)}\n... [truncated; use read_board for full text]`;
+    }
+    return `[#${p.seq} @${p.agent}${chTag} ${p.time}]\n${body}`;
+  });
+  let joined = formatted.join('\n\n---\n\n');
+  if (maxTotalChars > 0 && joined.length > maxTotalChars) {
+    const notice = '[Earlier board updates omitted; use read_board(since=N) if needed]\n\n';
+    const budget = Math.max(200, maxTotalChars - notice.length);
+    const kept = [];
+    let used = 0;
+    for (let i = formatted.length - 1; i >= 0; i--) {
+      const part = formatted[i];
+      const sep = kept.length > 0 ? 7 : 0;
+      if (kept.length > 0 && used + sep + part.length > budget) break;
+      kept.unshift(part);
+      used += sep + part.length;
+    }
+    if (kept.length === 0 && formatted.length > 0) {
+      joined = `${notice}${formatted[formatted.length - 1].slice(-budget)}`;
+    } else {
+      joined = `${notice}${kept.join('\n\n---\n\n')}`;
+    }
+  }
+  return joined;
+}
+
+function appendUserMessage(messages, content) {
+  const text = String(content || '');
+  if (!text) return;
+  if (messages.length > 0 && messages[messages.length - 1]?.role === 'user') {
+    const prev = messages[messages.length - 1].content;
+    messages[messages.length - 1].content = prev ? `${prev}\n\n${text}` : text;
+  } else {
+    messages.push({ role: 'user', content: text });
+  }
+}
+
+function isCoordinatorDonePost(post) {
+  return Boolean(
+    post &&
+      post.agent === 'coordinator' &&
+      !controlOf(post) &&
+      /^\s*\[done\](?:\s|$|[:：,.，。!！\-—])/i.test(String(post.text || '')),
+  );
+}
+
+function isErrorOrStallPost(post) {
+  return Boolean(
+    post && /^\s*(?:@[a-z0-9_-]+\s+)*\[(error|stall)\]/i.test(String(post.text || '')),
+  );
+}
+
+function isMonitorDoneDormant(swarm) {
+  let lastDoneSeq = 0;
+  for (let i = swarm.board.length - 1; i >= 0; i--) {
+    if (isCoordinatorDonePost(swarm.board[i])) {
+      lastDoneSeq = swarm.board[i].seq;
+      break;
+    }
+  }
+  if (!lastDoneSeq) return false;
+
+  for (const p of swarm.board) {
+    if (p.seq <= lastDoneSeq || controlOf(p)) continue;
+    const text = String(p.text || '');
+    if ((mentions(text, 'monitor') || /\bmonitor\b/i.test(text)) && /\bresume\b/i.test(text)) {
+      return false;
+    }
+    if (p.agent === 'coordinator' && !isCoordinatorDonePost(p) && !isErrorOrStallPost(p)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function parseToolArgs(rawArgs) {
@@ -589,16 +660,34 @@ export class SwarmManager extends EventEmitter {
         continue;
       }
 
-      // Monitor wakes out of dormancy on any post or explicit @monitor resume
+      // Monitor goes dormant on coordinator [done], ignores late [error]/[stall] posts while done,
+      // and wakes on explicit @monitor resume or a new non-[done] coordinator directive.
       if (r === 'monitor') {
         const mKey = `${swarm.id}:${member.name}`;
-        const ms = this.monitorStates.get(mKey);
+        let ms = this.monitorStates.get(mKey);
         const explicitlyMentioned = mentions(post.text, member.name) || mentions(post.text, 'monitor');
-        if (ms && ms.dormant) {
-          ms.dormant = false;
-          ms.idleTicks = 0;
-          this._startMonitorLoop(swarm, member);
-          woken.push(member.name);
+        if (isCoordinatorDonePost(post)) {
+          if (!ms) {
+            ms = {
+              dormant: true,
+              idleTicks: 0,
+              lastHead: swarm.board.length,
+              alertCounts: {},
+              lastAlertKey: '',
+              rePinged: {},
+            };
+            this.monitorStates.set(mKey, ms);
+          } else {
+            ms.dormant = true;
+          }
+          this._stopMonitorLoop(swarm.id, member.name);
+        } else if (ms && ms.dormant) {
+          if ((explicitlyMentioned && /resume/i.test(post.text)) || (!isMonitorDoneDormant(swarm) && !isErrorOrStallPost(post))) {
+            ms.dormant = false;
+            ms.idleTicks = 0;
+            this._startMonitorLoop(swarm, member);
+            woken.push(member.name);
+          }
         } else if (explicitlyMentioned && /resume/i.test(post.text)) {
           this._startMonitorLoop(swarm, member);
           woken.push(member.name);
@@ -710,10 +799,7 @@ export class SwarmManager extends EventEmitter {
     if (messages.length === 0) {
       messages.push({ role: 'system', content: this._buildWorkerSystemPrompt(swarm, member) });
     }
-    messages.push({
-      role: 'user',
-      content: `New board messages:\n\n${formatBoardPostsForPrompt(relevant)}`,
-    });
+    appendUserMessage(messages, `New board messages:\n\n${formatBoardPostsForPrompt(relevant)}`);
     this._saveWorkerMessages(swarm.id, member.name, messages);
     this._scheduleWorkerTurn(swarm, member, messages);
   }
@@ -1039,9 +1125,7 @@ export class SwarmManager extends EventEmitter {
       (m) => m.state !== 'killed' && roleOf(m.name, m) !== 'coordinator' && !isRoleWorker(m.name, m),
     );
     const coord = swarm.members.coordinator;
-    const coordDone = swarm.board.some(
-      (p) => p.agent === 'coordinator' && !controlOf(p) && /^\s*\[done\]\b/i.test(p.text),
-    );
+    const coordDone = isMonitorDoneDormant(swarm);
 
     // Go dormant if [done] posted or no live task workers left
     if (coordDone || taskWorkers.length === 0) {
@@ -1461,7 +1545,7 @@ export class SwarmManager extends EventEmitter {
           } else {
             cloned.unshift({ role: 'system', content: sysPrompt });
           }
-          cloned.push({ role: 'user', content: `New assignment (#${post.seq}):\n${spec.workerBrief}` });
+          appendUserMessage(cloned, `New assignment (#${post.seq}):\n${spec.workerBrief}`);
           initialMessages = cloned;
         } else {
           initialMessages = [
@@ -1850,13 +1934,23 @@ export class SwarmManager extends EventEmitter {
     if (resume && (wasError || member.pending_wake)) {
       const messages = this._loadWorkerMessages(swarm.id, member.name);
       if (wasError && messages.length > 0) {
-        const unread = swarm.board.filter((p) => p.seq > (member.last_read_seq || 0) && !controlOf(p));
-        if (unread.length > 0) {
-          messages.push({
-            role: 'user',
-            content: `Board updates while paused:\n\n${formatBoardPostsForPrompt(unread)}`,
-          });
-          member.last_read_seq = swarm.board[swarm.board.length - 1].seq;
+        const r = roleOf(member.name, member);
+        const allUnread = swarm.board.filter((p) => p.seq > (member.last_read_seq || 0));
+        if (allUnread.length > 0) {
+          let relevantUnread;
+          if (r !== 'narrator') {
+            const { visible } = memberView(member.name, r, member.channels, swarm.board, swarm.channels || []);
+            relevantUnread = swarm.board.filter((p, idx) => p.seq > (member.last_read_seq || 0) && visible[idx] && !controlOf(p));
+          } else {
+            relevantUnread = allUnread.filter((p) => !controlOf(p));
+          }
+          if (relevantUnread.length > 0) {
+            appendUserMessage(
+              messages,
+              `Board updates while paused:\n\n${formatBoardPostsForPrompt(relevantUnread, { maxPerPostChars: 1200, maxTotalChars: 4000 })}`,
+            );
+          }
+          member.last_read_seq = allUnread[allUnread.length - 1].seq;
         }
         member.pending_wake = false;
         this._saveWorkerMessages(swarm.id, member.name, messages);

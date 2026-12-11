@@ -62,17 +62,188 @@ export function isQuotaErrorResponse(status, data, message = '') {
   );
 }
 
+const TRANSIENT_HTTP_STATUSES = new Set([408, 500, 502, 503, 504, 520, 522, 524]);
+const TRANSIENT_MSG_RE = /\b(eof|econnreset|etimedout|epipe|socket|fetch failed|premature|terminated|other side closed|stalled)\b/i;
+
+/**
+ * Determine whether an error represents a transient network/upstream glitch worth retrying.
+ * Quota errors and caller-initiated aborts are never retried.
+ * @param {any} err
+ * @returns {boolean}
+ */
+export function isTransientError(err) {
+  if (!err || err.isQuotaError || err.abortedByCaller) return false;
+  if (err.isTransient === true) return true;
+  if (typeof err.status === 'number' && TRANSIENT_HTTP_STATUSES.has(err.status)) return true;
+  const msg = String(err?.message || err || '');
+  return TRANSIENT_MSG_RE.test(msg);
+}
+
+function sleepWithSignal(ms, signal) {
+  if (signal?.aborted) {
+    const reason = signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason || 'Aborted'));
+    reason.abortedByCaller = true;
+    return Promise.reject(reason);
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      const reason = signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason || 'Aborted'));
+      reason.abortedByCaller = true;
+      reject(reason);
+    };
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+}
+
+async function parseSseChatCompletion(res, { model, resetIdleTimer }) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let id = null;
+  let resolvedModel = model || null;
+  let content = '';
+  let finishReason = null;
+  let usage = null;
+  let sawEvent = false;
+  const toolCallsByIndex = new Map();
+
+  const processLine = (rawLine) => {
+    const line = rawLine.trimEnd();
+    if (!line || line.startsWith(':')) return;
+    if (!line.startsWith('data:')) return;
+    const dataStr = line.slice(5).trim();
+    if (!dataStr) return;
+    if (dataStr === '[DONE]') {
+      sawEvent = true;
+      return;
+    }
+
+    let chunk;
+    try {
+      chunk = JSON.parse(dataStr);
+    } catch {
+      return;
+    }
+    sawEvent = true;
+
+    if (chunk?.error) {
+      const msg =
+        chunk.error?.message ||
+        (typeof chunk.error === 'string' ? chunk.error : JSON.stringify(chunk.error));
+      const status = Number(chunk.error?.status || chunk.status || res.status || 502);
+      const err = new Error(`Magpie API POST /v1/chat/completions stream error (${status}): ${msg}`);
+      err.status = status;
+      err.data = chunk;
+      err.isQuotaError = isQuotaErrorResponse(status, chunk, msg);
+      throw err;
+    }
+
+    if (chunk?.id) id = chunk.id;
+    if (chunk?.model) resolvedModel = chunk.model;
+    if (chunk?.usage) usage = chunk.usage;
+
+    const choice = Array.isArray(chunk?.choices) ? chunk.choices[0] : null;
+    if (!choice) return;
+    if (choice.finish_reason) finishReason = choice.finish_reason;
+
+    const delta = choice.delta || choice.message || {};
+    if (typeof delta.content === 'string' && delta.content.length > 0) {
+      content += delta.content;
+    }
+    if (Array.isArray(delta.tool_calls)) {
+      for (const tc of delta.tool_calls) {
+        const idx = Number.isInteger(tc?.index) ? tc.index : toolCallsByIndex.size;
+        let entry = toolCallsByIndex.get(idx);
+        if (!entry) {
+          entry = {
+            id: tc?.id || `call_${idx}`,
+            type: tc?.type || 'function',
+            function: { name: '', arguments: '' },
+          };
+          toolCallsByIndex.set(idx, entry);
+        }
+        if (tc?.id) entry.id = tc.id;
+        if (tc?.type) entry.type = tc.type;
+        if (tc?.function?.name) entry.function.name += tc.function.name;
+        if (typeof tc?.function?.arguments === 'string') {
+          entry.function.arguments += tc.function.arguments;
+        }
+      }
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    resetIdleTimer();
+    buffer += decoder.decode(value, { stream: true });
+    let nlIdx;
+    while ((nlIdx = buffer.indexOf('\n')) !== -1) {
+      const line = buffer.slice(0, nlIdx);
+      buffer = buffer.slice(nlIdx + 1);
+      processLine(line);
+    }
+  }
+  buffer += decoder.decode();
+  if (buffer.trim()) {
+    for (const tailLine of buffer.split(/\r?\n/)) {
+      processLine(tailLine);
+    }
+  }
+
+  if (!sawEvent) {
+    const err = new Error('Upstream closed stream prematurely (empty SSE response)');
+    err.isTransient = true;
+    throw err;
+  }
+
+  const toolCalls = Array.from(toolCallsByIndex.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([, tc]) => tc);
+
+  const message = {
+    role: 'assistant',
+    content: content.length > 0 ? content : toolCalls.length > 0 ? null : '',
+  };
+  if (toolCalls.length > 0) {
+    message.tool_calls = toolCalls;
+  }
+
+  const completion = {
+    id,
+    object: 'chat.completion',
+    model: resolvedModel || model,
+    choices: [
+      {
+        index: 0,
+        message,
+        finish_reason: finishReason || (toolCalls.length > 0 ? 'tool_calls' : 'stop'),
+      },
+    ],
+  };
+  if (usage) completion.usage = usage;
+  return completion;
+}
+
 /**
  * HTTP client for the local Magpie gateway.
  */
 export class MagpieClient {
   /**
-   * @param {{ baseUrl?: string, apiKey?: string, fetchImpl?: typeof fetch }} [options]
+   * @param {{ baseUrl?: string, apiKey?: string, fetchImpl?: typeof fetch, retryDelayMs?: number }} [options]
    */
   constructor(options = {}) {
     this.baseUrl = options.baseUrl ? normalizeBaseUrl(options.baseUrl) : resolveMagpieBaseUrl();
     this.apiKey = options.apiKey !== undefined ? options.apiKey : (process.env.MAGPIE_API_KEY || '');
     this.fetchImpl = options.fetchImpl || globalThis.fetch;
+    this.defaultRetryDelayMs = Number.isFinite(options.retryDelayMs) ? options.retryDelayMs : 1500;
   }
 
   _headers(extra = {}) {
@@ -171,6 +342,7 @@ export class MagpieClient {
 
   /**
    * Send a chat completion request to `/v1/chat/completions`.
+   * Uses SSE streaming + idle inactivity timeout by default, with automatic retries on transient upstream errors.
    */
   async chatCompletions({
     model,
@@ -182,12 +354,16 @@ export class MagpieClient {
     signal,
     temperature,
     max_tokens,
-    timeoutMs = 180000,
+    stream = true,
+    idleTimeoutMs = 90_000,
+    timeoutMs = 600_000,
+    maxRetries = 2,
+    retryDelayMs = this.defaultRetryDelayMs,
   }) {
     const payload = {
       model,
       messages,
-      stream: false,
+      stream: Boolean(stream),
     };
     if (Array.isArray(tools) && tools.length > 0) {
       payload.tools = tools;
@@ -197,17 +373,114 @@ export class MagpieClient {
     if (temperature !== undefined) payload.temperature = temperature;
     if (max_tokens !== undefined) payload.max_tokens = max_tokens;
 
-    const headers = {};
+    const headers = { 'Content-Type': 'application/json' };
+    if (payload.stream) {
+      headers.Accept = 'text/event-stream, application/json';
+    }
     if (sessionId) {
       headers['X-Magpie-Session'] = sessionId;
     }
 
-    return this._requestJson('/v1/chat/completions', {
-      method: 'POST',
-      body: payload,
-      headers,
-      signal,
-      timeoutMs,
-    });
+    const url = `${this.baseUrl}/v1/chat/completions`;
+    const reqHeaders = this._headers(headers);
+    const reqBody = JSON.stringify(payload);
+
+    let lastErr;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (signal?.aborted) {
+        const reason = signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason || 'Aborted'));
+        reason.abortedByCaller = true;
+        throw reason;
+      }
+
+      const attemptController = new AbortController();
+      const combinedSignal = signal
+        ? AbortSignal.any([signal, attemptController.signal])
+        : attemptController.signal;
+
+      let totalTimer = null;
+      let idleTimer = null;
+      const resetIdleTimer = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        if (idleTimeoutMs > 0) {
+          idleTimer = setTimeout(() => {
+            const err = new Error(`Request stalled with no data for ${idleTimeoutMs}ms`);
+            err.isTransient = true;
+            attemptController.abort(err);
+          }, idleTimeoutMs);
+        }
+      };
+
+      if (timeoutMs > 0) {
+        totalTimer = setTimeout(() => {
+          attemptController.abort(new Error(`Request timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
+      }
+      resetIdleTimer();
+
+      try {
+        const res = await this.fetchImpl(url, {
+          method: 'POST',
+          headers: reqHeaders,
+          body: reqBody,
+          signal: combinedSignal,
+        });
+        resetIdleTimer();
+
+        if (!res.ok) {
+          const rawText = await res.text();
+          let data = null;
+          if (rawText) {
+            try {
+              data = JSON.parse(rawText);
+            } catch {
+              data = { raw: rawText };
+            }
+          }
+          const msg =
+            data?.error?.message ||
+            data?.message ||
+            (typeof data?.raw === 'string' ? data.raw.slice(0, 400) : '') ||
+            `HTTP ${res.status}`;
+          const err = new Error(`Magpie API POST /v1/chat/completions failed (${res.status}): ${msg}`);
+          err.status = res.status;
+          err.data = data;
+          err.isQuotaError = isQuotaErrorResponse(res.status, data, msg);
+          throw err;
+        }
+
+        const ct = String(res.headers?.get?.('content-type') || '').toLowerCase();
+        if (ct.includes('text/event-stream') && res.body) {
+          return await parseSseChatCompletion(res, { model, resetIdleTimer });
+        }
+
+        const rawText = await res.text();
+        let data = null;
+        if (rawText) {
+          try {
+            data = JSON.parse(rawText);
+          } catch {
+            data = { raw: rawText };
+          }
+        }
+        return data;
+      } catch (err) {
+        lastErr = err;
+        if (signal?.aborted) {
+          if (err && typeof err === 'object') err.abortedByCaller = true;
+          throw err;
+        }
+        if (attempt < maxRetries && isTransientError(err)) {
+          await sleepWithSignal(retryDelayMs * (attempt + 1), signal);
+          continue;
+        }
+        throw err;
+      } finally {
+        if (totalTimer) clearTimeout(totalTimer);
+        if (idleTimer) clearTimeout(idleTimer);
+      }
+    }
+
+    throw lastErr;
   }
 }
