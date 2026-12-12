@@ -2085,12 +2085,29 @@
   let dotUserToggled = false;
   let lastDotSummary = null;
 
-  function loadPipAvatar(key) {
-    if (pipImgCache.has(key)) return pipImgCache.get(key);
+  function loadPipImg(src) {
+    if (pipImgCache.has(src)) return pipImgCache.get(src);
     const img = new Image();
-    img.src = `/avatars/${key}-avatar.png`;
-    pipImgCache.set(key, img);
+    img.src = src;
+    pipImgCache.set(src, img);
     return img;
+  }
+
+  function wrapCanvasText(ctx, text, maxWidth, maxLines) {
+    const lines = [];
+    let current = '';
+    for (const ch of String(text || '')) {
+      const next = current + ch;
+      if (ctx.measureText(next).width > maxWidth && current) {
+        lines.push(current);
+        current = ch;
+        if (lines.length >= maxLines) break;
+      } else {
+        current = next;
+      }
+    }
+    if (current && lines.length < maxLines) lines.push(current);
+    return lines;
   }
 
   function summarizeDot(snap) {
@@ -2101,7 +2118,7 @@
         sub: currentConv() ? '当前对话待命中' : '暂无蜂群',
         pct: 0,
         label: '等待蜂群任务',
-        mascotKey: 'noted',
+        mascotKey: 'mascot-idle',
         workingCount: 0,
         members: [],
         tickerAgent: '',
@@ -2133,7 +2150,7 @@
       pct = Math.min(95, Math.max(working.length > 0 ? 15 : 0, Math.round((doneWorkers / nonCoord.length) * 100)));
     }
 
-    const mascotKey = errored.length > 0 ? 'dizzy' : isDone ? 'small-win' : working.length > 0 ? 'processing' : 'noted';
+    const mascotKey = errored.length > 0 ? 'mascot-error' : isDone ? 'mascot-done' : working.length > 0 ? 'mascot-working' : 'mascot-idle';
     const lastPost = posts[posts.length - 1];
     const label = isDone
       ? '协作已完成'
@@ -2165,47 +2182,90 @@
     const H = els.pipCanvas.height;
     ctx.fillStyle = '#111216';
     ctx.fillRect(0, 0, W, H);
-    ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(4, 4, W - 8, H - 8);
+    const bgImg = loadPipImg('/avatars/honeycomb-bg.jpg');
+    if (bgImg.complete && bgImg.naturalWidth > 0) {
+      ctx.drawImage(bgImg, 0, 0, W, H);
+    }
 
-    const av = loadPipAvatar(s.mascotKey);
+    const av = loadPipImg(`/avatars/${s.mascotKey}.png`);
     if (av.complete && av.naturalWidth > 0) {
-      ctx.drawImage(av, 18, 16, 46, 46);
+      ctx.drawImage(av, 32, 26, 96, 96);
     }
     ctx.fillStyle = '#f5f1ea';
-    ctx.font = '600 16px system-ui, sans-serif';
-    ctx.fillText(String(s.title).slice(0, 24), 74, 34);
+    ctx.font = '600 30px system-ui, sans-serif';
+    ctx.fillText(String(s.title).slice(0, 22), 146, 64);
     ctx.fillStyle = '#fbbf24';
-    ctx.font = '500 12px system-ui, sans-serif';
-    ctx.fillText(`${s.sub} · ${s.pct}%`, 74, 54);
+    ctx.font = '500 22px system-ui, sans-serif';
+    ctx.fillText(`${s.sub} · ${s.pct}%`, 146, 102);
 
-    ctx.fillStyle = 'rgba(255,255,255,0.1)';
-    ctx.fillRect(18, 76, W - 36, 8);
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.beginPath();
+    ctx.roundRect(36, 144, W - 72, 14, 7);
+    ctx.fill();
     ctx.fillStyle = '#f59e0b';
-    ctx.fillRect(18, 76, Math.round(((W - 36) * s.pct) / 100), 8);
+    ctx.beginPath();
+    ctx.roundRect(36, 144, Math.max(14, Math.round(((W - 72) * s.pct) / 100)), 14, 7);
+    ctx.fill();
 
-    s.members.slice(0, 7).forEach((m, i) => {
-      const x = 18 + i * 38;
-      const img = loadPipAvatar(m.avatar || 'same');
+    s.members.slice(0, 8).forEach((m, i) => {
+      const x = 36 + i * 72;
+      const img = loadPipImg(`/avatars/${m.avatar || 'same'}-avatar.png`);
       if (img.complete && img.naturalWidth > 0) {
-        ctx.drawImage(img, x, 96, 30, 30);
+        ctx.drawImage(img, x, 182, 56, 56);
       }
       ctx.beginPath();
-      ctx.arc(x + 26, 122, 4, 0, Math.PI * 2);
+      ctx.arc(x + 48, 230, 8, 0, Math.PI * 2);
       ctx.fillStyle = m.state === 'working' ? '#4ade80' : m.state === 'error' ? '#f87171' : '#9a9183';
       ctx.fill();
     });
 
-    ctx.fillStyle = 'rgba(251, 191, 36, 0.12)';
-    ctx.fillRect(18, 140, W - 36, 62);
+    ctx.fillStyle = 'rgba(17, 18, 22, 0.78)';
+    ctx.beginPath();
+    ctx.roundRect(36, 262, W - 72, 136, 16);
+    ctx.fill();
     ctx.fillStyle = '#fbbf24';
-    ctx.font = '600 12px system-ui, sans-serif';
-    ctx.fillText(s.tickerAgent ? `@${s.tickerAgent}` : 'Live', 28, 160);
-    ctx.fillStyle = '#d3cbbd';
-    ctx.font = '400 12px system-ui, sans-serif';
-    ctx.fillText(String(s.tickerText || '').slice(0, 34), 28, 180);
-    ctx.fillText(String(s.tickerText || '').slice(34, 68), 28, 196);
+    ctx.font = '600 22px system-ui, sans-serif';
+    ctx.fillText(s.tickerAgent ? `@${s.tickerAgent}` : 'Live', 56, 300);
+    ctx.fillStyle = '#dfd8cc';
+    ctx.font = '400 22px system-ui, sans-serif';
+    const lines = wrapCanvasText(ctx, s.tickerText, W - 112, 2);
+    lines.forEach((ln, idx) => ctx.fillText(ln, 56, 338 + idx * 34));
+  }
+
+  let docPipWindow = null;
+
+  function syncDocPip(s) {
+    if (!docPipWindow || docPipWindow.closed || !s) return;
+    const d = docPipWindow.document;
+    const mascotEl = d.getElementById('docpip-mascot');
+    const titleEl = d.getElementById('docpip-title');
+    const subEl = d.getElementById('docpip-sub');
+    const labelEl = d.getElementById('docpip-label');
+    const pctEl = d.getElementById('docpip-pct');
+    const fillEl = d.getElementById('docpip-fill');
+    const crewEl = d.getElementById('docpip-crew');
+    const tickerEl = d.getElementById('docpip-ticker');
+    if (mascotEl) mascotEl.src = new URL(`/avatars/${s.mascotKey}.png`, location.origin).href;
+    if (titleEl) titleEl.textContent = s.title;
+    if (subEl) subEl.textContent = s.sub;
+    if (labelEl) labelEl.textContent = s.label;
+    if (pctEl) pctEl.textContent = `${s.pct}%`;
+    if (fillEl) fillEl.style.width = `${s.pct}%`;
+    if (crewEl) {
+      crewEl.innerHTML = '';
+      for (const m of s.members.slice(0, 6)) {
+        crewEl.appendChild(memberAvatar(m, 26));
+      }
+    }
+    if (tickerEl) {
+      tickerEl.innerHTML = '';
+      if (s.tickerAgent) {
+        const b = d.createElement('b');
+        b.textContent = `@${s.tickerAgent}: `;
+        tickerEl.appendChild(b);
+      }
+      tickerEl.appendChild(d.createTextNode(s.tickerText));
+    }
   }
 
   function applyDotCollapse() {
@@ -2257,6 +2317,7 @@
     if (els.pipVideo && document.pictureInPictureElement === els.pipVideo) {
       drawPipFrame(s);
     }
+    syncDocPip(s);
   }
 
   if (els.dotOrb) {
@@ -2321,20 +2382,40 @@
   if (els.dotPip) {
     els.dotPip.addEventListener('click', async () => {
       try {
-        if (document.pictureInPictureElement === els.pipVideo) {
-          await document.exitPictureInPicture();
+        if (docPipWindow && !docPipWindow.closed) {
+          docPipWindow.close();
+          docPipWindow = null;
           return;
         }
-        if (!els.pipVideo || !els.pipCanvas?.captureStream || !document.pictureInPictureEnabled) {
-          throw new Error('fallback');
+        if (window.documentPictureInPicture?.requestWindow) {
+          docPipWindow = await window.documentPictureInPicture.requestWindow({ width: 350, height: 245 });
+          const link = docPipWindow.document.createElement('link');
+          link.rel = 'stylesheet';
+          link.href = new URL('/styles.css', location.origin).href;
+          docPipWindow.document.head.appendChild(link);
+          docPipWindow.document.body.className = 'mini-mode';
+          docPipWindow.document.body.innerHTML = `
+            <div class="dot-card">
+              <div class="dot-head">
+                <img id="docpip-mascot" class="dot-mascot" src="${new URL('/avatars/mascot-idle.png', location.origin).href}" alt="Dot">
+                <div class="dot-title-col">
+                  <div id="docpip-title" class="dot-title"></div>
+                  <div id="docpip-sub" class="dot-sub"></div>
+                </div>
+              </div>
+              <div class="dot-progress-wrap">
+                <div class="dot-progress-meta"><span id="docpip-label"></span><span id="docpip-pct"></span></div>
+                <div class="progress-bar"><div id="docpip-fill" class="progress-fill" style="width:0%"></div></div>
+              </div>
+              <div id="docpip-crew" class="dot-crew"></div>
+              <div id="docpip-ticker" class="dot-ticker"></div>
+            </div>
+          `;
+          syncDocPip(lastDotSummary || summarizeDot(state.snapshot));
+          showToast('已开启无边框置顶伴侣小窗');
+          return;
         }
-        drawPipFrame(lastDotSummary || summarizeDot(state.snapshot));
-        if (!els.pipVideo.srcObject) {
-          els.pipVideo.srcObject = els.pipCanvas.captureStream(10);
-        }
-        await els.pipVideo.play();
-        await els.pipVideo.requestPictureInPicture();
-        showToast('已开启桌面置顶画中画小窗');
+        await openDesktopPopout();
       } catch {
         await openDesktopPopout();
       }

@@ -836,26 +836,26 @@ button { cursor: pointer; }
   user-select: none;
 }
 .dot-orb {
-  width: 50px;
-  height: 50px;
-  border-radius: 50%;
-  border: 2px solid var(--ms-amber);
-  background: var(--ms-glass);
-  backdrop-filter: blur(12px);
-  box-shadow: var(--ms-shadow), 0 0 16px var(--ms-amber-glow);
+  width: 64px;
+  height: 64px;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 0;
   position: relative;
-  transition: transform 0.16s ease, box-shadow 0.16s ease;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.38));
+  transition: transform 0.16s ease, filter 0.16s ease;
 }
-.dot-orb:hover { transform: translateY(-2px) scale(1.04); }
-.dot-orb img { width: 38px; height: 38px; object-fit: contain; pointer-events: none; }
+.dot-orb:hover { transform: translateY(-3px) scale(1.06); filter: drop-shadow(0 8px 18px rgba(245, 158, 11, 0.45)); }
+.dot-orb img { width: 62px; height: 62px; object-fit: contain; pointer-events: none; animation: dot-bob 2.8s ease-in-out infinite; }
 .dot-orb-badge {
   position: absolute;
-  top: -4px;
-  right: -4px;
+  top: 2px;
+  right: 2px;
   min-width: 18px;
   height: 18px;
   padding: 0 4px;
@@ -870,19 +870,25 @@ button { cursor: pointer; }
 }
 
 .dot-card {
-  width: min(286px, calc(100vw - 24px));
+  width: min(300px, calc(100vw - 24px));
   min-width: 0;
   max-width: 100%;
   border-radius: 14px;
-  border: 1px solid var(--ms-card-border);
-  background: var(--ms-glass);
-  backdrop-filter: blur(16px);
-  box-shadow: var(--ms-shadow), inset 0 1px 0 color-mix(in srgb, var(--ms-amber) 22%, transparent);
-  padding: 10px 12px;
+  border: 1px solid rgba(251, 191, 36, 0.25);
+  background: #111216 url('/avatars/honeycomb-bg.jpg') right bottom / cover no-repeat;
+  color: #f5f1ea;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(251, 191, 36, 0.22);
+  padding: 11px 13px;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
+.dot-card .icon-btn { color: #b9af9f; }
+.dot-card .icon-btn:hover { background: rgba(251, 191, 36, 0.14); color: #fbbf24; }
+.dot-card .dot-title { color: #f5f1ea; }
+.dot-card .dot-sub, .dot-card .dot-progress-meta { color: #b8ae9e; }
+.dot-card .progress-bar { background: rgba(255, 255, 255, 0.1); }
+.dot-card .dot-ticker { background: rgba(17, 18, 22, 0.72); color: #dfd8cc; }
 .dot-head {
   display: flex;
   align-items: center;
@@ -892,11 +898,11 @@ button { cursor: pointer; }
 }
 .dot-head:active { cursor: grabbing; }
 .dot-mascot {
-  width: 38px;
-  height: 38px;
+  width: 48px;
+  height: 48px;
   object-fit: contain;
   flex: none;
-  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.2));
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.45));
   animation: dot-bob 2.6s ease-in-out infinite;
 }
 @keyframes dot-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }

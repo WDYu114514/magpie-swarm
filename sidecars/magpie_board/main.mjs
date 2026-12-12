@@ -58,7 +58,7 @@ for (const route of handlers.avatarRoutes) {
     route.path,
     () =>
       new Response(handlers.readAvatar(route.file), {
-        contentType: 'image/png',
+        contentType: route.contentType || 'image/png',
         headers: { 'Cache-Control': 'public, max-age=86400' },
       }),
     'GET',

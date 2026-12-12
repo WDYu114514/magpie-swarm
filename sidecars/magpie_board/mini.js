@@ -48,7 +48,7 @@
         sub: '当前对话暂无蜂群',
         pct: 0,
         label: '等待启动蜂群',
-        mascotKey: 'noted',
+        mascotKey: 'mascot-idle',
         members: [],
         tickerAgent: '',
         tickerText: '在对话中使用 /magpie-swarm 即可实时追踪后台协作进度。',
@@ -78,7 +78,7 @@
       pct = Math.min(95, Math.max(working.length > 0 ? 15 : 0, Math.round((doneWorkers / nonCoord.length) * 100)));
     }
 
-    const mascotKey = errored.length > 0 ? 'dizzy' : isDone ? 'small-win' : working.length > 0 ? 'processing' : 'noted';
+    const mascotKey = errored.length > 0 ? 'mascot-error' : isDone ? 'mascot-done' : working.length > 0 ? 'mascot-working' : 'mascot-idle';
     const lastPost = posts[posts.length - 1];
     const label = isDone
       ? '协作已完成'

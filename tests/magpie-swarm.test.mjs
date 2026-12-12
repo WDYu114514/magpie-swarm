@@ -938,11 +938,19 @@ test('sidecar.json is valid and magpie_board main.mjs boots via sidecar_sdk', as
     assert.ok(bootJson.models.some((m) => m.id === 'auto/boot-model'));
     assert.equal(bootJson.avatars.length, 12);
 
-    const avatarRes = await fetch(`http://127.0.0.1:${port}/avatars/noted-avatar.png`);
+    const [avatarRes, mascotRes, bgRes] = await Promise.all([
+      fetch(`http://127.0.0.1:${port}/avatars/noted-avatar.png`),
+      fetch(`http://127.0.0.1:${port}/avatars/mascot-working.png`),
+      fetch(`http://127.0.0.1:${port}/avatars/honeycomb-bg.jpg`),
+    ]);
     assert.equal(avatarRes.status, 200);
     assert.match(avatarRes.headers.get('content-type') || '', /image\/png/);
     const avatarBuf = Buffer.from(await avatarRes.arrayBuffer());
     assert.equal(avatarBuf.subarray(1, 4).toString('ascii'), 'PNG');
+    assert.equal(mascotRes.status, 200);
+    assert.match(mascotRes.headers.get('content-type') || '', /image\/png/);
+    assert.equal(bgRes.status, 200);
+    assert.match(bgRes.headers.get('content-type') || '', /image\/jpeg/);
   } finally {
     child.kill();
     await gateway.close();

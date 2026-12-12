@@ -48,10 +48,17 @@ export function createSidecarHandlers({ client, manager, staticDir, getServerInf
       return readAsset(file);
     },
 
-    avatarRoutes: AVATARS.flatMap((a) => [
-      { path: `/avatars/${a.key}.png`, file: `${a.key}.png` },
-      { path: `/avatars/${a.key}-avatar.png`, file: `${a.key}-avatar.png` },
-    ]),
+    avatarRoutes: [
+      ...AVATARS.flatMap((a) => [
+        { path: `/avatars/${a.key}.png`, file: `${a.key}.png`, contentType: 'image/png' },
+        { path: `/avatars/${a.key}-avatar.png`, file: `${a.key}-avatar.png`, contentType: 'image/png' },
+      ]),
+      { path: '/avatars/mascot-idle.png', file: 'mascot-idle.png', contentType: 'image/png' },
+      { path: '/avatars/mascot-working.png', file: 'mascot-working.png', contentType: 'image/png' },
+      { path: '/avatars/mascot-done.png', file: 'mascot-done.png', contentType: 'image/png' },
+      { path: '/avatars/mascot-error.png', file: 'mascot-error.png', contentType: 'image/png' },
+      { path: '/avatars/honeycomb-bg.jpg', file: 'honeycomb-bg.jpg', contentType: 'image/jpeg' },
+    ],
 
     readAvatar(file) {
       return fs.readFileSync(path.join(staticDir, 'avatars', path.basename(file)));
