@@ -18,7 +18,7 @@ magpie_models{include_quotas: true, kept_quotas: true}
 
 ## 2. Start a native-parity swarm
 
-1. **Create & name the swarm**: `magpie_swarm_create{title, cwd}` (or rename later with `magpie_swarm_title`).
+1. **Create & name the swarm**: `magpie_swarm_create{title, cwd, conversation_id}` (always pass your current `conversation_id` so the sidebar UI stays scoped to the active conversation; rename later with `magpie_swarm_title`).
 2. **Add task workers** with `magpie_swarm_add`:
    - Give parallel authors isolated workspaces: `workspace: "share"` (git worktree) or `workspace: "branch"` (isolated git clone). Keep readers/verifiers on `workspace: "inherit"`.
    - Split big work into channels with `magpie_swarm_channel{op: "create", channel, topic}` and `channels: ["<channel>"]` on `add`.

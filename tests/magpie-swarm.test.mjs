@@ -1272,3 +1272,39 @@ test('Bee sticker avatars are assigned by function, overridable, and exposed in 
     fs.rmSync(stateDir, { recursive: true, force: true });
   }
 });
+
+test('Swarms can be bound to conversation_id and filtered per conversation in manager and sidecar handlers', async () => {
+  const ws = makeTempDir('magpie-conv-ws-');
+  const stateDir = makeTempDir('magpie-conv-state-');
+  const gateway = await createMockGateway(async () => ({ status: 404, body: {} }));
+
+  try {
+    const client = new MagpieClient({ baseUrl: gateway.url });
+    const manager = new SwarmManager({ client, stateDir });
+    const handlers = createSidecarHandlers({
+      client,
+      manager,
+      staticDir: path.join(PLUGIN_ROOT, 'sidecars', 'magpie_board'),
+    });
+
+    manager.createSwarm({ swarm_id: 'conv-a-1', title: 'Task A', cwd: ws, conversation_id: 'conv-aaa' });
+    handlers.postCreateSwarm({ swarm_id: 'conv-b-1', title: 'Task B', cwd: ws, conversation_id: 'conv-bbb' });
+    manager.createSwarm({ swarm_id: 'unbound-1', title: 'Legacy Unbound', cwd: ws });
+
+    assert.equal(manager.listSwarms().length, 3);
+    assert.deepEqual(manager.listSwarms({ conversation_id: 'conv-aaa' }).map((s) => s.swarm_id), ['conv-a-1']);
+    assert.deepEqual(manager.listSwarms({ conversation_id: 'conv-bbb' }).map((s) => s.swarm_id), ['conv-b-1']);
+    assert.deepEqual(manager.listSwarms({ conversation_id: 'conv-ccc' }), []);
+
+    const bootA = await handlers.getBootstrap({ conversation_id: 'conv-aaa' });
+    assert.deepEqual(bootA.swarms.map((s) => s.swarm_id), ['conv-a-1']);
+    const swarmsC = handlers.getSwarms({ conversation_id: 'conv-ccc' });
+    assert.deepEqual(swarmsC.swarms, []);
+
+    manager.shutdown();
+  } finally {
+    await gateway.close();
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});

@@ -43,7 +43,7 @@ for (const route of handlers.staticRoutes) {
   }
 }
 
-app.api('/api/bootstrap', () => handlers.getBootstrap(), 'GET');
+app.api('/api/bootstrap', (data) => handlers.getBootstrap(data), 'GET');
 for (const route of handlers.avatarRoutes) {
   app.api(
     route.path,
@@ -55,7 +55,7 @@ for (const route of handlers.avatarRoutes) {
     'GET',
   );
 }
-app.api('/api/swarms', () => handlers.getSwarms(), 'GET');
+app.api('/api/swarms', (data) => handlers.getSwarms(data), 'GET');
 app.api('/api/swarm', (data) => handlers.getSwarm(data), 'GET');
 app.api('/api/swarm/raw', (data) => handlers.getSwarmRaw(data), 'GET');
 app.api('/api/presets', (data) => handlers.postPresets(data), 'POST');

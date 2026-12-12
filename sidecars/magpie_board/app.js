@@ -152,6 +152,19 @@
 
   let toastTimer = null;
 
+  function currentConv() {
+    if (window.sidecar && typeof window.sidecar.conversationId === 'string' && window.sidecar.conversationId.trim()) {
+      return window.sidecar.conversationId.trim();
+    }
+    const q = new URLSearchParams(window.location.search).get('conversationId');
+    return q ? q.trim() : '';
+  }
+
+  function convQuery() {
+    const conv = currentConv();
+    return conv ? `?conversation_id=${encodeURIComponent(conv)}` : '';
+  }
+
   function memberByName(name) {
     return (state.snapshot?.status?.members || []).find((m) => m.name === name) || null;
   }
@@ -397,7 +410,7 @@
     if (state.swarms.length === 0) {
       const opt = document.createElement('option');
       opt.value = '';
-      opt.textContent = '— 暂无蜂群 —';
+      opt.textContent = currentConv() ? '— 当前对话暂无蜂群 —' : '— 暂无蜂群 —';
       els.swarmSelect.appendChild(opt);
       els.swarmSelect.value = '';
       return;
@@ -445,10 +458,17 @@
     els.ovNotes.innerHTML = '';
 
     if (!snap) {
-      els.ovStatusRow.textContent = '请先创建或选择一个蜂群会话。';
+      els.ovStatusRow.textContent = currentConv() ? '当前对话暂无蜂群。' : '请先创建或选择一个蜂群会话。';
       els.ovSystem.classList.add('hidden');
       if (els.ovTeam) els.ovTeam.classList.add('hidden');
-      els.ovGoal.classList.add('hidden');
+      els.ovGoal.classList.remove('hidden');
+      const title = document.createElement('div');
+      title.className = 'card-title';
+      title.textContent = currentConv() ? '当前对话尚未启动蜂群' : '尚未选择蜂群';
+      const sub = document.createElement('p');
+      sub.className = 'card-sub';
+      sub.textContent = '在左侧对话中使用 /magpie-swarm 启动蜂群（自动绑定当前对话），或点击顶部「+ 新建」手动创建。';
+      els.ovGoal.append(title, sub);
       els.tabBadgeOverview.classList.add('hidden');
       return;
     }
@@ -1467,7 +1487,7 @@
   }
 
   async function syncSwarmsList({ autoSwitchNew = true } = {}) {
-    const listRes = await apiJson('/api/swarms');
+    const listRes = await apiJson(`/api/swarms${convQuery()}`);
     const nextSwarms = Array.isArray(listRes.swarms) ? listRes.swarms : [];
     const brandNew = nextSwarms.filter((s) => !state.knownSwarmIds.has(s.swarm_id));
 
@@ -1477,7 +1497,13 @@
     }
 
     let changed = false;
-    if (!state.selectedSwarmId && nextSwarms.length > 0) {
+    if (nextSwarms.length === 0) {
+      if (state.selectedSwarmId || state.snapshot) {
+        state.selectedSwarmId = '';
+        state.activeChannel = '';
+        changed = true;
+      }
+    } else if (!state.selectedSwarmId) {
       state.selectedSwarmId = nextSwarms[0].swarm_id;
       state.activeChannel = '';
       changed = true;
@@ -1486,8 +1512,8 @@
       state.activeChannel = '';
       changed = true;
       showToast(`已发现新蜂群: ${brandNew[0].title}`);
-    } else if (state.selectedSwarmId && !nextSwarms.some((s) => s.swarm_id === state.selectedSwarmId)) {
-      state.selectedSwarmId = nextSwarms[0]?.swarm_id || '';
+    } else if (!nextSwarms.some((s) => s.swarm_id === state.selectedSwarmId)) {
+      state.selectedSwarmId = nextSwarms[0].swarm_id;
       state.activeChannel = '';
       changed = true;
     }
@@ -1530,7 +1556,7 @@
 
   async function loadBootstrap() {
     try {
-      const data = await apiJson('/api/bootstrap');
+      const data = await apiJson(`/api/bootstrap${convQuery()}`);
       state.gateway = data.gateway || '';
       state.hello = data.hello || null;
       state.gatewayError = data.gateway_error || null;
@@ -1540,6 +1566,10 @@
       state.swarms = Array.isArray(data.swarms) ? data.swarms : [];
       state.avatars = Array.isArray(data.avatars) ? data.avatars : [];
       state.knownSwarmIds = new Set(state.swarms.map((s) => s.swarm_id));
+      if (state.swarms.length === 0) {
+        state.selectedSwarmId = '';
+        state.snapshot = null;
+      }
       state.lastSwarmOptionsKey = '';
       state.lastBoardRenderKey = '';
       state.lastMembersRenderKey = '';
@@ -1603,11 +1633,12 @@
         body: JSON.stringify({
           title: els.newSwarmTitle.value.trim() || undefined,
           cwd: els.newSwarmCwd.value.trim() || state.workspaceUris[0] || undefined,
+          conversation_id: currentConv() || undefined,
         }),
       });
       els.newSwarmForm.classList.add('hidden');
       els.newSwarmTitle.value = '';
-      const listRes = await apiJson('/api/swarms');
+      const listRes = await apiJson(`/api/swarms${convQuery()}`);
       state.swarms = listRes.swarms || [];
       for (const s of state.swarms) state.knownSwarmIds.add(s.swarm_id);
       state.selectedSwarmId = created.swarm_id;

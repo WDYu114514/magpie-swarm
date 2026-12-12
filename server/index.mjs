@@ -132,13 +132,18 @@ server.registerTool(
 server.registerTool(
   {
     name: 'magpie_swarm_create',
-    description: 'Create and initialize a new Magpie-backed parallel swarm session with a shared message board.',
+    description:
+      'Create and initialize a new Magpie-backed parallel swarm session with a shared message board. Pass `conversation_id` so each Antigravity conversation pane only displays its own swarm.',
     inputSchema: {
       type: 'object',
       properties: {
         swarm_id: { type: 'string', description: 'Optional custom swarm ID ([a-zA-Z0-9_-]{1,64}). Auto-generated if omitted.' },
         title: { type: 'string', description: 'Human-readable swarm title.' },
         cwd: { type: 'string', description: 'Base workspace directory path (defaults to current working directory).' },
+        conversation_id: {
+          type: 'string',
+          description: 'Antigravity Conversation ID to bind this swarm to the current conversation sidebar.',
+        },
       },
     },
   },

@@ -271,6 +271,7 @@ export class SwarmManager extends EventEmitter {
             const meta = JSON.parse(fs.readFileSync(membersPath, 'utf8'));
             cached.title = meta.title || cached.title;
             cached.cwd = meta.cwd || cached.cwd;
+            cached.conversation_id = meta.conversation_id || cached.conversation_id || null;
             cached.created_at = meta.created_at || cached.created_at;
             cached.max_board_posts = meta.max_board_posts || DEFAULT_MAX_BOARD_POSTS;
             cached.channels = Array.isArray(meta.channels) ? meta.channels : channelRegistry(cached.board);
@@ -298,6 +299,7 @@ export class SwarmManager extends EventEmitter {
       id: meta.id || swarmId,
       title: meta.title || swarmId,
       cwd: meta.cwd,
+      conversation_id: meta.conversation_id || null,
       created_at: meta.created_at,
       max_board_posts: meta.max_board_posts || DEFAULT_MAX_BOARD_POSTS,
       channels: Array.isArray(meta.channels) ? meta.channels : channelRegistry(board),
@@ -317,6 +319,7 @@ export class SwarmManager extends EventEmitter {
       id: swarm.id,
       title: swarm.title,
       cwd: swarm.cwd,
+      conversation_id: swarm.conversation_id || null,
       created_at: swarm.created_at,
       max_board_posts: swarm.max_board_posts,
       channels: swarm.channels || [],
@@ -372,10 +375,11 @@ export class SwarmManager extends EventEmitter {
   }
 
   /**
-   * List all persisted swarms under `stateDir`, sorted newest-first.
+   * List persisted swarms under `stateDir`, optionally filtered by `conversation_id`, sorted newest-first.
    */
-  listSwarms() {
+  listSwarms({ conversation_id } = {}) {
     if (!fs.existsSync(this.stateDir)) return [];
+    const filterConvId = conversation_id ? String(conversation_id).trim() : '';
     const entries = fs.readdirSync(this.stateDir, { withFileTypes: true });
     const summaries = [];
     for (const entry of entries) {
@@ -385,6 +389,7 @@ export class SwarmManager extends EventEmitter {
       if (!fs.existsSync(membersPath)) continue;
       try {
         const swarm = this._loadSwarm(entry.name);
+        if (filterConvId && swarm.conversation_id !== filterConvId) continue;
         const memberList = Object.values(swarm.members || {});
         const nonCoordinator = memberList.filter((m) => roleOf(m.name, m) !== 'coordinator');
         const workingCount = nonCoordinator.filter((m) => m.state === 'working').length;
@@ -398,6 +403,7 @@ export class SwarmManager extends EventEmitter {
           swarm_id: swarm.id,
           title: swarm.title,
           cwd: swarm.cwd,
+          conversation_id: swarm.conversation_id || null,
           created_at: swarm.created_at,
           updated_at: updatedAt,
           head: swarm.board.length,
@@ -416,7 +422,7 @@ export class SwarmManager extends EventEmitter {
   /**
    * Create and initialize a new swarm with a coordinator member and empty channel registry.
    */
-  createSwarm({ swarm_id, title, cwd } = {}) {
+  createSwarm({ swarm_id, title, cwd, conversation_id } = {}) {
     const id = swarm_id ? String(swarm_id).trim() : `swarm-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
     if (!SWARM_ID_RE.test(id)) {
       throw new Error(`Invalid swarm_id "${id}": use 1-64 characters of [a-zA-Z0-9_-]`);
@@ -435,10 +441,17 @@ export class SwarmManager extends EventEmitter {
 
     const presets = this.getPresets();
     const createdAt = nowIso();
+    const convId =
+      conversation_id && String(conversation_id).trim()
+        ? String(conversation_id).trim()
+        : process.env.ANTIGRAVITY_CONVERSATION_ID && process.env.ANTIGRAVITY_CONVERSATION_ID.trim()
+          ? process.env.ANTIGRAVITY_CONVERSATION_ID.trim()
+          : null;
     const swarm = {
       id,
       title: String(title || id),
       cwd: resolvedCwd,
+      conversation_id: convId,
       created_at: createdAt,
       max_board_posts: DEFAULT_MAX_BOARD_POSTS,
       channels: [],
@@ -477,6 +490,7 @@ export class SwarmManager extends EventEmitter {
       swarm_id: swarm.id,
       title: swarm.title,
       cwd: swarm.cwd,
+      conversation_id: swarm.conversation_id,
       state_dir: dir,
       created_at: swarm.created_at,
     };

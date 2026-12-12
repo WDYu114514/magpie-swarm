@@ -40,7 +40,8 @@ export function createSidecarHandlers({ client, manager, staticDir }) {
       return fs.readFileSync(path.join(staticDir, 'avatars', path.basename(file)));
     },
 
-    async getBootstrap() {
+    async getBootstrap(data = {}) {
+      const conversationId = String(data.conversation_id || data.conversationId || '').trim();
       const [helloRes, modelsRes, quotasRes] = await Promise.all([
         client.getHello().catch((err) => ({ error: err.message })),
         client.listModels().catch((err) => ({ error: err.message, data: [] })),
@@ -69,12 +70,17 @@ export function createSidecarHandlers({ client, manager, staticDir }) {
         quotas: Array.isArray(quotasRes?.data) ? quotasRes.data : [],
         presets: manager.getPresets(),
         avatars: AVATARS,
-        swarms: manager.listSwarms(),
+        conversation_id: conversationId || null,
+        swarms: manager.listSwarms({ conversation_id: conversationId || undefined }),
       };
     },
 
-    getSwarms() {
-      return { swarms: manager.listSwarms() };
+    getSwarms(data = {}) {
+      const conversationId = String(data.conversation_id || data.conversationId || '').trim();
+      return {
+        conversation_id: conversationId || null,
+        swarms: manager.listSwarms({ conversation_id: conversationId || undefined }),
+      };
     },
 
     getSwarm(data = {}) {
@@ -103,10 +109,12 @@ export function createSidecarHandlers({ client, manager, staticDir }) {
     },
 
     postCreateSwarm(data = {}) {
+      const conversationId = String(data.conversation_id || data.conversationId || '').trim();
       return manager.createSwarm({
         swarm_id: data.swarm_id || undefined,
         title: data.title || undefined,
         cwd: resolveCwdInput(data.cwd),
+        conversation_id: conversationId || undefined,
       });
     },
 

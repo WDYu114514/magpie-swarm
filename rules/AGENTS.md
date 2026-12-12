@@ -7,3 +7,5 @@ Instead, use the `magpie-swarm` MCP tools (`magpie_models`, `magpie_presets`, `m
 If the user omits an explicit model name, `magpie_subagent_run` and `magpie_swarm_add` automatically fall back to the role/default presets saved by the user in the **Magpie Swarm** sidebar UI (`presets.json`, inspectable via `magpie_presets` or `magpie_models`).
 
 When a selected model or preset uses `antigravity/*` (`antigravity/inherit`, `antigravity/pro`, `antigravity/flash`, `antigravity/flash_lite`), route that role/subtask to Antigravity's built-in `invoke_subagent` (with `Model` set to that tier) or native `/swarm`; for all other model IDs, execute via `magpie-swarm` MCP tools.
+
+Always pass `conversation_id` (your current Conversation ID from `<user_information>`) to `magpie_swarm_create` so each Antigravity conversation's **Magpie Swarm** sidebar shows only the swarm belonging to that conversation.
