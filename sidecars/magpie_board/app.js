@@ -38,6 +38,7 @@
   const els = {
     swarmHeading: document.getElementById('swarm-heading'),
     gwBadge: document.getElementById('gw-badge'),
+    gwBadgeText: document.getElementById('gw-badge-text'),
     gwAlert: document.getElementById('gw-alert'),
     swarmSelect: document.getElementById('swarm-select'),
     btnToggleNewSwarm: document.getElementById('btn-toggle-new-swarm'),
@@ -64,6 +65,7 @@
     // Overview
     ovStatusRow: document.getElementById('ov-status-row'),
     ovSystem: document.getElementById('ov-system'),
+    ovTeam: document.getElementById('ov-team'),
     ovGoal: document.getElementById('ov-goal'),
     ovThreads: document.getElementById('ov-threads'),
     ovAttention: document.getElementById('ov-attention'),
@@ -360,14 +362,14 @@
     const nativeCount = state.models.filter((m) => m.native || String(m.id || '').startsWith('antigravity/')).length;
     const magpieCount = state.models.length - nativeCount;
     if (state.gatewayError) {
-      els.gwBadge.textContent = `网关离线 · ${nativeCount} 原生`;
-      els.gwBadge.className = 'badge badge-warn';
+      if (els.gwBadgeText) els.gwBadgeText.textContent = `网关离线 · ${nativeCount} 原生`;
+      els.gwBadge.className = 'live warn';
       els.gwAlert.textContent = `无法连接本机 Magpie 网关 (${state.gateway}): ${state.gatewayError}（仍可使用 antigravity/* 原生 Gemini）`;
       els.gwAlert.classList.remove('hidden');
     } else {
       const ver = state.hello?.version ? `v${state.hello.version}` : '在线';
-      els.gwBadge.textContent = `Magpie ${ver} · ${magpieCount}+${nativeCount}`;
-      els.gwBadge.className = 'badge badge-ok';
+      if (els.gwBadgeText) els.gwBadgeText.textContent = `Magpie ${ver} · ${magpieCount}+${nativeCount}`;
+      els.gwBadge.className = 'live';
       els.gwAlert.classList.add('hidden');
     }
     els.swarmHeading.textContent = state.snapshot?.status?.title || 'Magpie Swarm';
@@ -435,6 +437,7 @@
     const snap = state.snapshot;
     els.ovStatusRow.innerHTML = '';
     els.ovSystem.innerHTML = '';
+    if (els.ovTeam) els.ovTeam.innerHTML = '';
     els.ovGoal.innerHTML = '';
     els.ovThreads.innerHTML = '';
     els.ovAttention.innerHTML = '';
@@ -444,9 +447,59 @@
     if (!snap) {
       els.ovStatusRow.textContent = '请先创建或选择一个蜂群会话。';
       els.ovSystem.classList.add('hidden');
+      if (els.ovTeam) els.ovTeam.classList.add('hidden');
       els.ovGoal.classList.add('hidden');
       els.tabBadgeOverview.classList.add('hidden');
       return;
+    }
+
+    // Native Hive-style Team Strip (Coordinator Lead + Clickable Bee Crew Tiles)
+    const members = snap.status?.members || [];
+    const viewJson = snap.overview?.json;
+    if (els.ovTeam && members.length > 0) {
+      els.ovTeam.classList.remove('hidden');
+      const leadMember = members.find((m) => m.role === 'coordinator') || members[0];
+      const lead = document.createElement('div');
+      lead.className = 'o2-lead';
+      lead.appendChild(memberAvatar(leadMember, 48));
+      const lb = document.createElement('div');
+      lb.className = 'o2-lb';
+      const lbTitle = document.createElement('b');
+      lbTitle.textContent = viewJson?.goal?.title || snap.status.title || 'Magpie Swarm';
+      const lbSub = document.createElement('p');
+      lbSub.textContent = viewJson?.goal?.line || viewJson?.headline || `共 ${members.filter((m) => !m.killed).length} 名在线成员 · #${snap.status.head} 条消息`;
+      lb.append(lbTitle, lbSub);
+      lead.appendChild(lb);
+      if (viewJson?.phase?.label) {
+        const pBadge = document.createElement('span');
+        pBadge.className = 'badge badge-muted';
+        pBadge.textContent = viewJson.phase.total
+          ? `${viewJson.phase.label} (${viewJson.phase.index}/${viewJson.phase.total})`
+          : viewJson.phase.label;
+        lead.appendChild(pBadge);
+      }
+      els.ovTeam.appendChild(lead);
+
+      const crew = document.createElement('div');
+      crew.className = 'o2-crew';
+      for (const m of members) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'o2-m';
+        btn.title = `${m.name} (${m.role} · ${m.killed ? 'killed' : m.state}) — 点击查看发言`;
+        btn.appendChild(memberAvatar(m, 40));
+        const nm = document.createElement('span');
+        nm.className = 'o2-m-name';
+        nm.textContent = m.name;
+        btn.appendChild(nm);
+        btn.onclick = () => {
+          els.fAgent.value = m.name;
+          switchTab('feed');
+          renderBoard({ force: true });
+        };
+        crew.appendChild(btn);
+      }
+      els.ovTeam.appendChild(crew);
     }
 
     const narrState = snap.narratorState || 'absent';
@@ -457,7 +510,6 @@
       narrState === 'updating' ? 'badge badge-warn' : narrState === 'watching' ? 'badge badge-ok' : 'badge badge-muted';
     badge.textContent = narrState;
     const right = document.createElement('span');
-    const viewJson = snap.overview?.json;
     right.textContent = viewJson?.as_of_seq ? `已读 #${viewJson.as_of_seq}` : `Board #${snap.status.head}`;
     els.ovStatusRow.append(left, badge, right);
 
@@ -810,6 +862,7 @@
     const q = els.fSearch.value.trim().toLowerCase();
     const agentFilter = els.fAgent.value;
     const mentionFilter = els.fMention.value;
+    els.fToggle.classList.toggle('active', Boolean(q || agentFilter || mentionFilter || state.hiddenSenders.size > 0));
     const lastSeq = posts.length > 0 ? posts[posts.length - 1].seq : 0;
     const hiddenKey = Array.from(state.hiddenSenders).sort().join(',');
     const boardKey = `${state.selectedSwarmId}|${posts.length}|${lastSeq}|${state.activeChannel}|${q}|${agentFilter}|${mentionFilter}|${state.highlightSeq}|${hiddenKey}`;
@@ -863,11 +916,15 @@
         if (state.highlightSeq && state.highlightSeq === post.seq) {
           currentGroup.classList.add('highlight');
         }
+        const avCol = document.createElement('div');
+        avCol.className = 'msg-av-col';
+        avCol.appendChild(avatarImg(avatarKeyFor(post.agent), { size: 28, cls: 'msg-avatar' }));
+        currentGroup.appendChild(avCol);
+
         const head = document.createElement('div');
         head.className = 'msg-head';
         const left = document.createElement('div');
         left.className = 'msg-left';
-        left.appendChild(avatarImg(avatarKeyFor(post.agent), { size: 22, cls: 'msg-avatar' }));
         const author = document.createElement('span');
         author.className = 'msg-author';
         author.textContent = post.agent;
@@ -991,7 +1048,11 @@
       roleBadge.textContent = m.role;
       const stateBadge = document.createElement('span');
       stateBadge.className =
-        m.state === 'error' ? 'badge badge-err' : m.state === 'working' ? 'badge badge-ok' : 'badge badge-muted';
+        m.state === 'error'
+          ? 'badge badge-err'
+          : m.state === 'working'
+            ? 'badge badge-ok animate-shimmer-text'
+            : 'badge badge-muted';
       stateBadge.textContent = m.activity ? `${m.state}: ${m.activity}` : m.state;
       left.append(avatarEl, name, roleBadge, stateBadge);
 
@@ -1111,7 +1172,9 @@
       state.replayIndex = maxIdx;
     }
     els.replaySlider.value = String(state.replayIndex);
-    els.replayLive.className = `btn btn-sm ${state.replayLive ? 'btn-primary' : 'btn-ghost'}`;
+    const pct = maxIdx > 0 ? Math.round((state.replayIndex / maxIdx) * 100) : 100;
+    els.replaySlider.style.setProperty('--pct', `${pct}%`);
+    els.replayLive.className = `pill-btn${state.replayLive ? ' on' : ''}`;
 
     const slicedPosts = allPosts.slice(0, state.replayIndex);
     if (state.replayLive || state.replayIndex === 0) {
@@ -1729,10 +1792,13 @@
     }
   });
 
+  const ICON_PLAY = '<svg class="icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path class="fill" d="M4.5 3.2v9.6a.4.4 0 0 0 .62.33l7.2-4.8a.4.4 0 0 0 0-.66l-7.2-4.8a.4.4 0 0 0-.62.33z"/></svg>';
+  const ICON_PAUSE = '<svg class="icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect class="fill" x="4" y="3.5" width="3" height="9" rx="0.8"/><rect class="fill" x="9" y="3.5" width="3" height="9" rx="0.8"/></svg>';
+
   // Graph replay controls
   function stopReplay() {
     state.replayPlaying = false;
-    els.replayPlay.textContent = '播放';
+    els.replayPlay.innerHTML = ICON_PLAY;
     clearInterval(state.replayTimer);
     state.replayTimer = null;
   }
@@ -1778,7 +1844,7 @@
       state.replayIndex = 0;
     }
     state.replayPlaying = true;
-    els.replayPlay.textContent = '暂停';
+    els.replayPlay.innerHTML = ICON_PAUSE;
     const speed = Number(els.replaySpeed.value) || 1;
     state.replayTimer = setInterval(() => {
       const m = Number(els.replaySlider.max) || 0;

@@ -6,21 +6,25 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'none'; object-src 'none'">
   <title>Magpie Swarm</title>
   <script src="/preload.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:ROND,opsz,slnt,wdth,wght@0..100,6..144,-10..0,92..100,100..1000&family=Google+Sans+Code:ital,wght@0,300..800;1,300..800&display=swap">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <div id="app" class="shell">
     <header class="header">
-      <div class="header-top">
-        <div class="title-wrap">
-          <h1 class="title" id="swarm-heading">Magpie Swarm</h1>
-          <span id="gw-badge" class="badge badge-muted">连接中…</span>
-        </div>
-        <div class="header-actions">
-          <select id="swarm-select" class="select select-compact" aria-label="选择蜂群"></select>
-          <button id="btn-toggle-new-swarm" type="button" class="btn btn-ghost btn-sm" title="新建蜂群">+ 新建</button>
-          <button id="btn-refresh" type="button" class="btn btn-ghost btn-sm" title="刷新全部数据">刷新</button>
-        </div>
+      <div class="header-row">
+        <h1 class="title" id="swarm-heading">Magpie Swarm</h1>
+        <span id="gw-badge" class="live" role="status" title="网关与实时状态">
+          <span class="live-dot" aria-hidden="true"></span><span id="gw-badge-text">连接中…</span>
+        </span>
+      </div>
+      <div class="header-sub">
+        <span class="select-wrap"><select id="swarm-select" class="select-native" aria-label="选择蜂群"></select></span>
+        <span class="spacer"></span>
+        <button id="btn-toggle-new-swarm" type="button" class="ghost-btn sm" title="新建蜂群">+ 新建</button>
+        <button id="btn-refresh" type="button" class="ghost-btn sm" title="刷新全部数据">刷新</button>
       </div>
 
       <div id="new-swarm-form" class="subform hidden">
@@ -42,13 +46,13 @@
 
       <nav class="tabs" role="tablist" aria-label="Swarm views">
         <button id="tabbtn-overview" type="button" role="tab" class="tab" aria-selected="false" data-tab="overview">
-          总览 <span id="tab-badge-overview" class="tab-pill hidden">0</span>
+          总览 <span id="tab-badge-overview" class="tab-count hidden">0</span>
         </button>
         <button id="tabbtn-feed" type="button" role="tab" class="tab active" aria-selected="true" data-tab="feed">
-          消息板 <span id="tab-count-feed" class="tab-pill hidden">0</span>
+          消息板 <span id="tab-count-feed" class="tab-count hidden">0</span>
         </button>
         <button id="tabbtn-members" type="button" role="tab" class="tab" aria-selected="false" data-tab="members">
-          成员 <span id="tab-count-members" class="tab-pill hidden">0</span>
+          成员 <span id="tab-count-members" class="tab-count hidden">0</span>
         </button>
         <button id="tabbtn-graph" type="button" role="tab" class="tab" aria-selected="false" data-tab="graph">图谱</button>
         <button id="tabbtn-models" type="button" role="tab" class="tab" aria-selected="false" data-tab="models">选模</button>
@@ -63,6 +67,7 @@
       <section id="panel-overview" class="panel" role="tabpanel">
         <div id="ov-status-row" class="ov-status"></div>
         <div id="ov-system" class="stack hidden"></div>
+        <div id="ov-team" class="o2-team hidden"></div>
         <div id="ov-goal" class="card hidden"></div>
         <div id="ov-threads" class="stack"></div>
         <div id="ov-attention" class="stack"></div>
@@ -88,8 +93,14 @@
       <section id="panel-feed" class="panel active" role="tabpanel">
         <div class="toolbar">
           <div class="searchbar">
-            <input id="f-search" type="search" class="input" placeholder="搜索消息、@提及或 #序号…" autocomplete="off">
-            <button id="f-toggle" type="button" class="btn btn-ghost btn-sm" aria-expanded="false">筛选</button>
+            <label class="search">
+              <svg class="icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"/><path d="m10.25 10.25 3.25 3.25"/></svg>
+              <input id="f-search" type="search" placeholder="搜索消息、@提及或 #序号…" autocomplete="off">
+            </label>
+            <button id="f-toggle" type="button" class="icon-btn filter-toggle" aria-expanded="false" aria-controls="filters" title="筛选" aria-label="筛选">
+              <svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3"/></svg>
+              <span class="filter-dot" aria-hidden="true"></span>
+            </button>
           </div>
           <div id="channel-tabs" class="channel-tabs"></div>
           <div id="new-channel-form" class="inline-add hidden">
@@ -208,34 +219,45 @@
 
       <!-- 4. Graph -->
       <section id="panel-graph" class="panel" role="tabpanel">
-        <div class="card">
+        <div class="player">
           <div class="player-row">
-            <div class="action-bar">
-              <button id="replay-start" type="button" class="btn btn-ghost btn-sm" title="跳到开头">|&lt;</button>
-              <button id="replay-back" type="button" class="btn btn-ghost btn-sm" title="上一条">&lt;</button>
-              <button id="replay-play" type="button" class="btn btn-secondary btn-sm">播放</button>
-              <button id="replay-fwd" type="button" class="btn btn-ghost btn-sm" title="下一条">&gt;</button>
+            <div class="btn-group" role="group" aria-label="Replay">
+              <button id="replay-start" type="button" class="icon-btn" title="跳到开头" aria-label="跳到开头">
+                <svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3.5v9"/><path class="fill" d="M12.5 3.8v8.4a.4.4 0 0 1-.62.33L6.3 8.33a.4.4 0 0 1 0-.66l5.58-4.2a.4.4 0 0 1 .62.33z"/></svg>
+              </button>
+              <button id="replay-back" type="button" class="icon-btn" title="上一条" aria-label="上一条">
+                <svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>
+              </button>
+              <button id="replay-play" type="button" class="icon-btn play" title="播放 / 暂停" aria-label="播放">
+                <svg class="icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path class="fill" d="M4.5 3.2v9.6a.4.4 0 0 0 .62.33l7.2-4.8a.4.4 0 0 0 0-.66l-7.2-4.8a.4.4 0 0 0-.62.33z"/></svg>
+              </button>
+              <button id="replay-fwd" type="button" class="icon-btn" title="下一条" aria-label="下一条">
+                <svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>
+              </button>
             </div>
             <input id="replay-slider" class="slider" type="range" min="0" max="0" value="0">
-            <button id="replay-live" type="button" class="btn btn-primary btn-sm">Live</button>
+            <button id="replay-live" type="button" class="pill-btn on"><span class="live-dot" aria-hidden="true"></span>Live</button>
           </div>
-          <div class="player-row">
-            <span id="replay-label" class="hint"></span>
-            <div class="action-bar">
-              <label class="switch-inline"><input id="g-hide-inactive" type="checkbox"> 隐藏非活跃</label>
-              <label class="switch-inline"><input id="g-expand-all" type="checkbox"> 展开 @all</label>
-              <select id="replay-speed" class="select select-compact">
-                <option value="0.5">0.5×</option>
-                <option value="1" selected>1×</option>
-                <option value="2">2×</option>
-                <option value="4">4×</option>
-              </select>
-            </div>
+          <div class="player-row sub">
+            <span id="replay-label" class="replay-label"></span>
+            <span class="spacer"></span>
+            <label class="switch-inline"><input id="g-hide-inactive" type="checkbox"> 隐藏非活跃</label>
+            <label class="switch-inline"><input id="g-expand-all" type="checkbox"> 展开 @all</label>
+            <select id="replay-speed" class="select select-compact">
+              <option value="0.5">0.5×</option>
+              <option value="1" selected>1×</option>
+              <option value="2">2×</option>
+              <option value="4">4×</option>
+            </select>
           </div>
         </div>
-        <div class="card graph-wrap">
+        <div class="graph-wrap">
           <svg id="graph-svg" class="graph-svg" viewBox="0 0 680 340" role="img" aria-label="@mention collaboration graph"></svg>
-          <div id="replay-caption" class="hint hidden"></div>
+          <div class="graph-legend" aria-hidden="true">
+            <span class="legend-item"><svg width="22" height="8" viewBox="0 0 24 8"><path d="M1 4h18" class="lg-solid"/><path d="M17 1l5 3-5 3z" class="lg-head"/></svg>@提及（粗细=次数）</span>
+            <span class="legend-item"><svg width="22" height="8" viewBox="0 0 24 8"><path d="M1 4h18" class="lg-dash"/><path d="M17 1l5 3-5 3z" class="lg-head"/></svg>经由 @all</span>
+          </div>
+          <div id="replay-caption" class="replay-caption hidden"></div>
         </div>
       </section>
 
