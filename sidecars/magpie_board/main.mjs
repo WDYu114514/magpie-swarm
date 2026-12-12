@@ -29,7 +29,16 @@ const manager = new SwarmManager({
     return { conversation_id: conversationId };
   },
 });
-const handlers = createSidecarHandlers({ client, manager, staticDir: __dirname });
+let actualPort = Number.parseInt(process.env.ANTIGRAVITY_SIDECAR_WEB_PORT || '0', 10) || 0;
+const handlers = createSidecarHandlers({
+  client,
+  manager,
+  staticDir: __dirname,
+  getServerInfo: () => ({
+    port: actualPort,
+    token: process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN || '',
+  }),
+});
 
 for (const route of handlers.staticRoutes) {
   if (route.path === '/') {
@@ -67,6 +76,7 @@ app.api('/api/swarms/add', (data) => handlers.postAddWorker(data), 'POST');
 app.api('/api/swarms/post', (data) => handlers.postMessage(data), 'POST');
 app.api('/api/swarms/model', (data) => handlers.postSetModel(data), 'POST');
 app.api('/api/swarms/kill', (data) => handlers.postKillWorker(data), 'POST');
+app.api('/api/dot/popout', (data) => handlers.postPopoutDot(data), 'POST');
 
 const onSignal = () => {
   manager.shutdown();
@@ -75,4 +85,9 @@ const onSignal = () => {
 process.on('SIGINT', onSignal);
 process.on('SIGTERM', onSignal);
 
-app.run();
+app.run().then((srv) => {
+  const addr = srv?.address?.();
+  if (addr && typeof addr === 'object' && addr.port) {
+    actualPort = addr.port;
+  }
+});

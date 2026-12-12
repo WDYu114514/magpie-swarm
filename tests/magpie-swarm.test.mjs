@@ -1302,8 +1302,10 @@ test('Swarms can be bound to conversation_id and filtered per conversation in ma
 
     const bootA = await handlers.getBootstrap({ conversation_id: 'conv-aaa' });
     assert.deepEqual(bootA.swarms.map((s) => s.swarm_id), ['conv-a-1']);
+    assert.equal(bootA.total_swarms, 3);
     const swarmsC = handlers.getSwarms({ conversation_id: 'conv-ccc' });
     assert.deepEqual(swarmsC.swarms, []);
+    assert.equal(swarmsC.total_swarms, 3);
 
     manager.shutdown();
   } finally {

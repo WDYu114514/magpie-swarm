@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,10 +15,24 @@ function resolveCwdInput(rawCwd) {
   return trimmed;
 }
 
+function findAppBrowser() {
+  const candidates = process.platform === 'win32'
+    ? [
+        path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      ]
+    : process.platform === 'darwin'
+      ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge']
+      : ['google-chrome', 'chromium', 'microsoft-edge'];
+  return candidates.find((p) => (path.isAbsolute(p) ? fs.existsSync(p) : false)) || null;
+}
+
 /**
  * Create pure route handlers for the Magpie Swarm sidecar HTTP API and static assets.
  */
-export function createSidecarHandlers({ client, manager, staticDir }) {
+export function createSidecarHandlers({ client, manager, staticDir, getServerInfo }) {
   const readAsset = (filename) => fs.readFileSync(path.join(staticDir, filename), 'utf8');
 
   return {
@@ -63,6 +78,8 @@ export function createSidecarHandlers({ client, manager, staticDir }) {
           }))
         : [];
 
+      const filteredSwarms = manager.listSwarms({ conversation_id: conversationId || undefined });
+      const totalSwarms = conversationId ? manager.listSwarms().length : filteredSwarms.length;
       return {
         gateway: client.baseUrl,
         hello: helloRes,
@@ -73,16 +90,55 @@ export function createSidecarHandlers({ client, manager, staticDir }) {
         presets: manager.getPresets(),
         avatars: AVATARS,
         conversation_id: conversationId || null,
-        swarms: manager.listSwarms({ conversation_id: conversationId || undefined }),
+        total_swarms: totalSwarms,
+        swarms: filteredSwarms,
       };
     },
 
     getSwarms(data = {}) {
       const conversationId = String(data.conversation_id || data.conversationId || '').trim();
+      const filteredSwarms = manager.listSwarms({ conversation_id: conversationId || undefined });
+      const totalSwarms = conversationId ? manager.listSwarms().length : filteredSwarms.length;
       return {
         conversation_id: conversationId || null,
-        swarms: manager.listSwarms({ conversation_id: conversationId || undefined }),
+        total_swarms: totalSwarms,
+        swarms: filteredSwarms,
       };
+    },
+
+    postPopoutDot(data = {}) {
+      const info = typeof getServerInfo === 'function' ? getServerInfo() : {};
+      const port = Number(info.port || process.env.ANTIGRAVITY_SIDECAR_WEB_PORT || 0);
+      if (!port) {
+        throw new Error('Sidecar web port is unavailable');
+      }
+      const token = String(info.token || process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN || '').trim();
+      const conversationId = String(data.conversation_id || data.conversationId || '').trim();
+      const params = new URLSearchParams();
+      if (conversationId) params.set('conversationId', conversationId);
+      if (token) params.set('token', token);
+      const qs = params.toString();
+      const url = `http://127.0.0.1:${port}/mini${qs ? `?${qs}` : ''}`;
+
+      const browser = findAppBrowser();
+      if (!browser) {
+        return { launched: false, url };
+      }
+      const profileDir = path.join(manager.stateDir, '_mini_profile');
+      fs.mkdirSync(profileDir, { recursive: true });
+      const child = spawn(
+        browser,
+        [
+          `--app=${url}`,
+          '--window-size=350,255',
+          `--user-data-dir=${profileDir}`,
+          '--no-first-run',
+          '--no-default-browser-check',
+        ],
+        { detached: true, stdio: 'ignore', windowsHide: false },
+      );
+      child.unref();
+      return { launched: true, url };
     },
 
     getSwarm(data = {}) {

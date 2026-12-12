@@ -12,6 +12,8 @@
     quotas: [],
     presets: { default_model: '', default_reasoning_effort: '', roles: {} },
     swarms: [],
+    totalSwarms: 0,
+    scopeAll: false,
     avatars: [],
     knownSwarmIds: new Set(),
     lastSwarmOptionsKey: '',
@@ -41,6 +43,7 @@
     gwBadgeText: document.getElementById('gw-badge-text'),
     gwAlert: document.getElementById('gw-alert'),
     swarmSelect: document.getElementById('swarm-select'),
+    btnScopeToggle: document.getElementById('btn-scope-toggle'),
     btnToggleNewSwarm: document.getElementById('btn-toggle-new-swarm'),
     newSwarmForm: document.getElementById('new-swarm-form'),
     newSwarmTitle: document.getElementById('new-swarm-title'),
@@ -71,6 +74,7 @@
     ovAttention: document.getElementById('ov-attention'),
     ovWorkstreams: document.getElementById('ov-workstreams'),
     ovNotes: document.getElementById('ov-notes'),
+    ovFeedbackCard: document.getElementById('ov-feedback-card'),
     ovFeedbackInput: document.getElementById('ov-feedback-input'),
     ovFeedbackDefault: document.getElementById('ov-feedback-default'),
     btnSendFeedback: document.getElementById('btn-send-feedback'),
@@ -183,6 +187,7 @@
   }
 
   function convQuery() {
+    if (state.scopeAll) return '';
     const conv = currentConv();
     return conv ? `?conversation_id=${encodeURIComponent(conv)}` : '';
   }
@@ -408,6 +413,15 @@
       els.gwAlert.classList.add('hidden');
     }
     els.swarmHeading.textContent = state.snapshot?.status?.title || 'Magpie Swarm';
+    if (els.btnScopeToggle) {
+      const hasConv = Boolean(currentConv());
+      els.btnScopeToggle.classList.toggle('hidden', !hasConv);
+      if (hasConv) {
+        els.btnScopeToggle.textContent = state.scopeAll
+          ? `全部 (${state.totalSwarms})`
+          : '本对话';
+      }
+    }
   }
 
   function renderSwarmSelector() {
@@ -480,20 +494,36 @@
     els.ovNotes.innerHTML = '';
 
     if (!snap) {
-      els.ovStatusRow.textContent = currentConv() ? '当前对话暂无蜂群。' : '请先创建或选择一个蜂群会话。';
+      els.ovStatusRow.textContent = currentConv() && !state.scopeAll ? '当前对话暂无蜂群。' : '请先创建或选择一个蜂群会话。';
       els.ovSystem.classList.add('hidden');
       if (els.ovTeam) els.ovTeam.classList.add('hidden');
+      if (els.ovFeedbackCard) els.ovFeedbackCard.classList.add('hidden');
       els.ovGoal.classList.remove('hidden');
       const title = document.createElement('div');
       title.className = 'card-title';
-      title.textContent = currentConv() ? '当前对话尚未启动蜂群' : '尚未选择蜂群';
+      title.textContent = currentConv() && !state.scopeAll ? '当前对话尚未启动蜂群' : '尚未选择蜂群';
       const sub = document.createElement('p');
       sub.className = 'card-sub';
       sub.textContent = '在左侧对话中使用 /magpie-swarm 启动蜂群（自动绑定当前对话），或点击顶部「+ 新建」手动创建。';
       els.ovGoal.append(title, sub);
+      if (!state.scopeAll && state.totalSwarms > 0) {
+        const bar = document.createElement('div');
+        bar.className = 'action-bar';
+        const viewAllBtn = document.createElement('button');
+        viewAllBtn.type = 'button';
+        viewAllBtn.className = 'btn btn-secondary btn-sm';
+        viewAllBtn.textContent = `查看其他/历史蜂群 (${state.totalSwarms})`;
+        viewAllBtn.onclick = async () => {
+          state.scopeAll = true;
+          await loadBootstrap();
+        };
+        bar.appendChild(viewAllBtn);
+        els.ovGoal.appendChild(bar);
+      }
       els.tabBadgeOverview.classList.add('hidden');
       return;
     }
+    if (els.ovFeedbackCard) els.ovFeedbackCard.classList.remove('hidden');
 
     // Native Hive-style Team Strip (Coordinator Lead + Clickable Bee Crew Tiles)
     const members = snap.status?.members || [];
@@ -1511,6 +1541,7 @@
   async function syncSwarmsList({ autoSwitchNew = true } = {}) {
     const listRes = await apiJson(`/api/swarms${convQuery()}`);
     const nextSwarms = Array.isArray(listRes.swarms) ? listRes.swarms : [];
+    state.totalSwarms = Number.isFinite(listRes.total_swarms) ? listRes.total_swarms : nextSwarms.length;
     const brandNew = nextSwarms.filter((s) => !state.knownSwarmIds.has(s.swarm_id));
 
     state.swarms = nextSwarms;
@@ -1588,6 +1619,7 @@
       state.quotas = Array.isArray(data.quotas) ? data.quotas : [];
       state.presets = data.presets || { default_model: '', default_reasoning_effort: '', roles: {} };
       state.swarms = Array.isArray(data.swarms) ? data.swarms : [];
+      state.totalSwarms = Number.isFinite(data.total_swarms) ? data.total_swarms : state.swarms.length;
       state.avatars = Array.isArray(data.avatars) ? data.avatars : [];
       state.knownSwarmIds = new Set(state.swarms.map((s) => s.swarm_id));
       if (state.swarms.length === 0) {
@@ -1634,6 +1666,12 @@
   }
 
   els.btnRefresh.addEventListener('click', () => loadBootstrap());
+  if (els.btnScopeToggle) {
+    els.btnScopeToggle.addEventListener('click', async () => {
+      state.scopeAll = !state.scopeAll;
+      await loadBootstrap();
+    });
+  }
 
   els.swarmSelect.addEventListener('change', async () => {
     state.selectedSwarmId = els.swarmSelect.value;
@@ -2254,12 +2292,31 @@
       if (lastDotSummary?.tickerSeq) jumpToSeq(lastDotSummary.tickerSeq);
     });
   }
+  async function openDesktopPopout() {
+    const conv = state.scopeAll ? '' : currentConv();
+    try {
+      const res = await apiJson('/api/dot/popout', {
+        method: 'POST',
+        body: JSON.stringify({ conversation_id: conv || undefined }),
+      });
+      if (res?.launched) {
+        showToast('已弹出独立桌面迷你小窗（收起侧边栏仍可见）');
+        return;
+      }
+      if (res?.url) {
+        window.open(res.url, 'magpie_dot_mini', 'width=350,height=255,menubar=no,toolbar=no,location=no,status=no');
+        showToast('已打开迷你伴侣窗口');
+        return;
+      }
+    } catch {
+      // Fall through to window.open
+    }
+    const url = `/mini${conv ? `?conversationId=${encodeURIComponent(conv)}` : ''}`;
+    window.open(url, 'magpie_dot_mini', 'width=350,height=255,menubar=no,toolbar=no,location=no,status=no');
+  }
+
   if (els.dotPop) {
-    els.dotPop.addEventListener('click', () => {
-      const conv = currentConv();
-      const url = `/mini${conv ? `?conversationId=${encodeURIComponent(conv)}` : ''}`;
-      window.open(url, 'magpie_dot_mini', 'width=340,height=230,menubar=no,toolbar=no,location=no,status=no');
-    });
+    els.dotPop.addEventListener('click', () => openDesktopPopout());
   }
   if (els.dotPip) {
     els.dotPip.addEventListener('click', async () => {
@@ -2269,7 +2326,7 @@
           return;
         }
         if (!els.pipVideo || !els.pipCanvas?.captureStream || !document.pictureInPictureEnabled) {
-          throw new Error('当前容器不支持画中画，已改为打开独立迷你窗');
+          throw new Error('fallback');
         }
         drawPipFrame(lastDotSummary || summarizeDot(state.snapshot));
         if (!els.pipVideo.srcObject) {
@@ -2278,11 +2335,8 @@
         await els.pipVideo.play();
         await els.pipVideo.requestPictureInPicture();
         showToast('已开启桌面置顶画中画小窗');
-      } catch (err) {
-        const conv = currentConv();
-        const url = `/mini${conv ? `?conversationId=${encodeURIComponent(conv)}` : ''}`;
-        window.open(url, 'magpie_dot_mini', 'width=340,height=230,menubar=no,toolbar=no,location=no,status=no');
-        showToast(err?.message || '已打开独立迷你伴侣窗口');
+      } catch {
+        await openDesktopPopout();
       }
     });
   }
