@@ -918,13 +918,17 @@ test('sidecar.json is valid and magpie_board main.mjs boots via sidecar_sdk', as
     }
     assert.equal(ready, true, `Sidecar failed to listen: ${logs}`);
 
-    const [htmlRes, cssRes, jsRes, bootRes] = await Promise.all([
+    const [htmlRes, miniHtmlRes, miniJsRes, cssRes, jsRes, bootRes] = await Promise.all([
       fetch(`http://127.0.0.1:${port}/`),
+      fetch(`http://127.0.0.1:${port}/mini`),
+      fetch(`http://127.0.0.1:${port}/mini.js`),
       fetch(`http://127.0.0.1:${port}/styles.css`),
       fetch(`http://127.0.0.1:${port}/app.js`),
       fetch(`http://127.0.0.1:${port}/api/bootstrap`),
     ]);
     assert.equal(htmlRes.status, 200);
+    assert.equal(miniHtmlRes.status, 200);
+    assert.equal(miniJsRes.status, 200);
     assert.equal(cssRes.status, 200);
     assert.equal(jsRes.status, 200);
     assert.equal(bootRes.status, 200);

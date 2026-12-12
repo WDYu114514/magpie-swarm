@@ -148,6 +148,28 @@
     rawBtns: Array.from(document.querySelectorAll('.seg-btn')),
     btnRawCopy: document.getElementById('btn-raw-copy'),
     rawContent: document.getElementById('raw-content'),
+
+    // Dot Companion
+    btnToggleDot: document.getElementById('btn-toggle-dot'),
+    dotDock: document.getElementById('dot-dock'),
+    dotOrb: document.getElementById('dot-orb'),
+    dotOrbImg: document.getElementById('dot-orb-img'),
+    dotOrbBadge: document.getElementById('dot-orb-badge'),
+    dotCard: document.getElementById('dot-card'),
+    dotDragHandle: document.getElementById('dot-drag-handle'),
+    dotMascot: document.getElementById('dot-mascot'),
+    dotTitle: document.getElementById('dot-title'),
+    dotSub: document.getElementById('dot-sub'),
+    dotPip: document.getElementById('dot-pip'),
+    dotPop: document.getElementById('dot-pop'),
+    dotCollapse: document.getElementById('dot-collapse'),
+    dotProgressLabel: document.getElementById('dot-progress-label'),
+    dotProgressPct: document.getElementById('dot-progress-pct'),
+    dotProgressFill: document.getElementById('dot-progress-fill'),
+    dotCrew: document.getElementById('dot-crew'),
+    dotTicker: document.getElementById('dot-ticker'),
+    pipCanvas: document.getElementById('pip-canvas'),
+    pipVideo: document.getElementById('pip-video'),
   };
 
   let toastTimer = null;
@@ -1533,6 +1555,7 @@
       renderBoard({ force: forceRender });
       renderMembers({ force: forceRender });
       renderGraph();
+      renderDotCompanion();
       return;
     }
     try {
@@ -1544,6 +1567,7 @@
       renderBoard({ force: forceRender });
       renderMembers({ force: forceRender });
       renderGraph();
+      renderDotCompanion();
       if (state.activeTab === 'raw') {
         const rawRes = await apiJson(`/api/swarm/raw?swarm_id=${encodeURIComponent(state.selectedSwarmId)}`);
         state.rawFiles = rawRes.raw || { members: '', board: '', view: '' };
@@ -2017,6 +2041,271 @@
   window.addEventListener('focus', () => {
     runPollTick();
   });
+
+  const pipImgCache = new Map();
+  let dotCollapsed = true;
+  let dotUserToggled = false;
+  let lastDotSummary = null;
+
+  function loadPipAvatar(key) {
+    if (pipImgCache.has(key)) return pipImgCache.get(key);
+    const img = new Image();
+    img.src = `/avatars/${key}-avatar.png`;
+    pipImgCache.set(key, img);
+    return img;
+  }
+
+  function summarizeDot(snap) {
+    if (!snap) {
+      return {
+        hasSwarm: false,
+        title: 'Dot 协作伙伴',
+        sub: currentConv() ? '当前对话待命中' : '暂无蜂群',
+        pct: 0,
+        label: '等待蜂群任务',
+        mascotKey: 'noted',
+        workingCount: 0,
+        members: [],
+        tickerAgent: '',
+        tickerSeq: 0,
+        tickerText: '启动蜂群后，这里会实时播报成员进度与动态。',
+      };
+    }
+    const members = (snap.status?.members || []).filter((m) => !m.killed);
+    const nonCoord = members.filter((m) => m.role !== 'coordinator');
+    const working = nonCoord.filter((m) => m.state === 'working');
+    const errored = nonCoord.filter((m) => m.state === 'error');
+    const posts = (snap.board?.posts || []).filter((p) => !p.control);
+    const viewJson = snap.overview?.json;
+    const isDone = posts.some((p) => p.agent === 'coordinator' && /^\s*\[done\]/i.test(p.text || ''));
+
+    let pct = 0;
+    if (isDone) {
+      pct = 100;
+    } else if (Array.isArray(viewJson?.workstreams) && viewJson.workstreams.length > 0) {
+      let sum = 0;
+      for (const ws of viewJson.workstreams) {
+        if (ws.state === 'done') sum += 1;
+        else if (ws.progress?.total > 0) sum += Math.min(1, ws.progress.done / ws.progress.total);
+        else if (ws.state === 'active') sum += 0.45;
+      }
+      pct = Math.round((sum / viewJson.workstreams.length) * 100);
+    } else if (nonCoord.length > 0) {
+      const doneWorkers = nonCoord.filter((m) => m.state === 'waiting' && m.posts_count > 0).length;
+      pct = Math.min(95, Math.max(working.length > 0 ? 15 : 0, Math.round((doneWorkers / nonCoord.length) * 100)));
+    }
+
+    const mascotKey = errored.length > 0 ? 'dizzy' : isDone ? 'small-win' : working.length > 0 ? 'processing' : 'noted';
+    const lastPost = posts[posts.length - 1];
+    const label = isDone
+      ? '协作已完成'
+      : errored.length > 0
+        ? `${errored.length} 个成员异常`
+        : working.length > 0
+          ? `${working.map((m) => m.name).slice(0, 2).join(', ')} 正在执行…`
+          : `在线 ${nonCoord.length} · #${snap.status?.head || 0}`;
+
+    return {
+      hasSwarm: true,
+      title: snap.status?.title || 'Magpie Swarm',
+      sub: viewJson?.phase?.label || (working.length > 0 ? `运行中 (${working.length})` : isDone ? '已完成' : '待命'),
+      pct,
+      label,
+      mascotKey,
+      workingCount: working.length,
+      members,
+      tickerAgent: lastPost?.agent || '',
+      tickerSeq: lastPost?.seq || 0,
+      tickerText: lastPost ? String(lastPost.text || '').replace(/\s+/g, ' ').slice(0, 120) : '暂无消息板动态',
+    };
+  }
+
+  function drawPipFrame(s) {
+    if (!els.pipCanvas || !s) return;
+    const ctx = els.pipCanvas.getContext('2d');
+    const W = els.pipCanvas.width;
+    const H = els.pipCanvas.height;
+    ctx.fillStyle = '#111216';
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(4, 4, W - 8, H - 8);
+
+    const av = loadPipAvatar(s.mascotKey);
+    if (av.complete && av.naturalWidth > 0) {
+      ctx.drawImage(av, 18, 16, 46, 46);
+    }
+    ctx.fillStyle = '#f5f1ea';
+    ctx.font = '600 16px system-ui, sans-serif';
+    ctx.fillText(String(s.title).slice(0, 24), 74, 34);
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = '500 12px system-ui, sans-serif';
+    ctx.fillText(`${s.sub} · ${s.pct}%`, 74, 54);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    ctx.fillRect(18, 76, W - 36, 8);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(18, 76, Math.round(((W - 36) * s.pct) / 100), 8);
+
+    s.members.slice(0, 7).forEach((m, i) => {
+      const x = 18 + i * 38;
+      const img = loadPipAvatar(m.avatar || 'same');
+      if (img.complete && img.naturalWidth > 0) {
+        ctx.drawImage(img, x, 96, 30, 30);
+      }
+      ctx.beginPath();
+      ctx.arc(x + 26, 122, 4, 0, Math.PI * 2);
+      ctx.fillStyle = m.state === 'working' ? '#4ade80' : m.state === 'error' ? '#f87171' : '#9a9183';
+      ctx.fill();
+    });
+
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.12)';
+    ctx.fillRect(18, 140, W - 36, 62);
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = '600 12px system-ui, sans-serif';
+    ctx.fillText(s.tickerAgent ? `@${s.tickerAgent}` : 'Live', 28, 160);
+    ctx.fillStyle = '#d3cbbd';
+    ctx.font = '400 12px system-ui, sans-serif';
+    ctx.fillText(String(s.tickerText || '').slice(0, 34), 28, 180);
+    ctx.fillText(String(s.tickerText || '').slice(34, 68), 28, 196);
+  }
+
+  function applyDotCollapse() {
+    if (!els.dotOrb || !els.dotCard) return;
+    els.dotOrb.classList.toggle('hidden', !dotCollapsed);
+    els.dotCard.classList.toggle('hidden', dotCollapsed);
+  }
+
+  function renderDotCompanion() {
+    if (!els.dotDock) return;
+    const s = summarizeDot(state.snapshot);
+    lastDotSummary = s;
+    if (!dotUserToggled) {
+      dotCollapsed = !s.hasSwarm;
+    }
+    applyDotCollapse();
+
+    if (els.dotOrbImg) els.dotOrbImg.src = `/avatars/${s.mascotKey}.png`;
+    if (els.dotOrbBadge) {
+      if (s.workingCount > 0) {
+        els.dotOrbBadge.textContent = String(s.workingCount);
+        els.dotOrbBadge.classList.remove('hidden');
+      } else {
+        els.dotOrbBadge.classList.add('hidden');
+      }
+    }
+    if (els.dotMascot) els.dotMascot.src = `/avatars/${s.mascotKey}.png`;
+    if (els.dotTitle) els.dotTitle.textContent = s.title;
+    if (els.dotSub) els.dotSub.textContent = s.sub;
+    if (els.dotProgressLabel) els.dotProgressLabel.textContent = s.label;
+    if (els.dotProgressPct) els.dotProgressPct.textContent = `${s.pct}%`;
+    if (els.dotProgressFill) els.dotProgressFill.style.width = `${s.pct}%`;
+
+    if (els.dotCrew) {
+      els.dotCrew.innerHTML = '';
+      for (const m of s.members.slice(0, 6)) {
+        els.dotCrew.appendChild(memberAvatar(m, 26));
+      }
+    }
+    if (els.dotTicker) {
+      els.dotTicker.innerHTML = '';
+      if (s.tickerAgent) {
+        const b = document.createElement('b');
+        b.textContent = `@${s.tickerAgent}: `;
+        els.dotTicker.appendChild(b);
+      }
+      els.dotTicker.appendChild(document.createTextNode(s.tickerText));
+    }
+    if (els.pipVideo && document.pictureInPictureElement === els.pipVideo) {
+      drawPipFrame(s);
+    }
+  }
+
+  if (els.dotOrb) {
+    els.dotOrb.addEventListener('click', () => {
+      dotUserToggled = true;
+      dotCollapsed = false;
+      applyDotCollapse();
+    });
+  }
+  if (els.dotCollapse) {
+    els.dotCollapse.addEventListener('click', () => {
+      dotUserToggled = true;
+      dotCollapsed = true;
+      applyDotCollapse();
+    });
+  }
+  if (els.btnToggleDot) {
+    els.btnToggleDot.addEventListener('click', () => {
+      dotUserToggled = true;
+      dotCollapsed = !dotCollapsed;
+      if (els.dotDock) {
+        els.dotDock.classList.remove('hidden');
+        els.dotDock.style.left = '';
+        els.dotDock.style.top = '';
+        els.dotDock.style.right = '12px';
+        els.dotDock.style.bottom = '12px';
+      }
+      applyDotCollapse();
+    });
+  }
+  if (els.dotTicker) {
+    els.dotTicker.addEventListener('click', () => {
+      if (lastDotSummary?.tickerSeq) jumpToSeq(lastDotSummary.tickerSeq);
+    });
+  }
+  if (els.dotPop) {
+    els.dotPop.addEventListener('click', () => {
+      const conv = currentConv();
+      const url = `/mini${conv ? `?conversationId=${encodeURIComponent(conv)}` : ''}`;
+      window.open(url, 'magpie_dot_mini', 'width=340,height=230,menubar=no,toolbar=no,location=no,status=no');
+    });
+  }
+  if (els.dotPip) {
+    els.dotPip.addEventListener('click', async () => {
+      try {
+        if (document.pictureInPictureElement === els.pipVideo) {
+          await document.exitPictureInPicture();
+          return;
+        }
+        if (!els.pipVideo || !els.pipCanvas?.captureStream || !document.pictureInPictureEnabled) {
+          throw new Error('当前容器不支持画中画，已改为打开独立迷你窗');
+        }
+        drawPipFrame(lastDotSummary || summarizeDot(state.snapshot));
+        if (!els.pipVideo.srcObject) {
+          els.pipVideo.srcObject = els.pipCanvas.captureStream(10);
+        }
+        await els.pipVideo.play();
+        await els.pipVideo.requestPictureInPicture();
+        showToast('已开启桌面置顶画中画小窗');
+      } catch (err) {
+        const conv = currentConv();
+        const url = `/mini${conv ? `?conversationId=${encodeURIComponent(conv)}` : ''}`;
+        window.open(url, 'magpie_dot_mini', 'width=340,height=230,menubar=no,toolbar=no,location=no,status=no');
+        showToast(err?.message || '已打开独立迷你伴侣窗口');
+      }
+    });
+  }
+  if (els.dotDragHandle && els.dotDock) {
+    let dragState = null;
+    els.dotDragHandle.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      const rect = els.dotDock.getBoundingClientRect();
+      dragState = { dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+      els.dotDragHandle.setPointerCapture(e.pointerId);
+    });
+    els.dotDragHandle.addEventListener('pointermove', (e) => {
+      if (!dragState) return;
+      const x = Math.max(8, Math.min(window.innerWidth - 120, e.clientX - dragState.dx));
+      const y = Math.max(8, Math.min(window.innerHeight - 60, e.clientY - dragState.dy));
+      els.dotDock.style.left = `${x}px`;
+      els.dotDock.style.top = `${y}px`;
+      els.dotDock.style.right = 'auto';
+      els.dotDock.style.bottom = 'auto';
+    });
+    els.dotDragHandle.addEventListener('pointerup', () => { dragState = null; });
+    els.dotDragHandle.addEventListener('pointercancel', () => { dragState = null; });
+  }
 
   const initialTab = String(window.location.hash || '').replace(/^#/, '');
   if (initialTab && els.panels[initialTab]) switchTab(initialTab);

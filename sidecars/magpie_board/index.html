@@ -24,6 +24,7 @@
         <span class="select-wrap"><select id="swarm-select" class="select-native" aria-label="选择蜂群"></select></span>
         <span class="spacer"></span>
         <button id="btn-toggle-new-swarm" type="button" class="ghost-btn sm" title="新建蜂群">+ 新建</button>
+        <button id="btn-toggle-dot" type="button" class="ghost-btn sm" title="切换 Dot 悬浮伴侣">伙伴</button>
         <button id="btn-refresh" type="button" class="ghost-btn sm" title="刷新全部数据">刷新</button>
       </div>
 
@@ -61,6 +62,45 @@
     </header>
 
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- Dot Companion Floating Widget -->
+    <aside id="dot-dock" class="dot-dock" aria-label="Dot 协作伙伴悬浮窗">
+      <button id="dot-orb" type="button" class="dot-orb hidden" title="展开 Dot 协作伙伴">
+        <img id="dot-orb-img" src="/avatars/noted.png" alt="Dot Buddy">
+        <span id="dot-orb-badge" class="dot-orb-badge hidden">0</span>
+      </button>
+      <div id="dot-card" class="dot-card">
+        <div id="dot-drag-handle" class="dot-head" title="按住拖拽位置">
+          <img id="dot-mascot" class="dot-mascot" src="/avatars/noted.png" alt="Dot Buddy">
+          <div class="dot-title-col">
+            <div id="dot-title" class="dot-title">Dot 协作伙伴</div>
+            <div id="dot-sub" class="dot-sub">待命中</div>
+          </div>
+          <div class="dot-actions">
+            <button id="dot-pip" type="button" class="icon-btn" title="桌面置顶小窗 (画中画)" aria-label="桌面置顶小窗">
+              <svg class="icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><rect class="fill" x="8" y="7.5" width="4.5" height="3.8" rx="0.8"/></svg>
+            </button>
+            <button id="dot-pop" type="button" class="icon-btn" title="打开独立迷你窗口 (/mini)" aria-label="打开独立迷你窗口">
+              <svg class="icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 8 8M7 3.5H4a1.5 1.5 0 0 0-1.5 1.5v7A1.5 1.5 0 0 0 4 13.5h7a1.5 1.5 0 0 0 1.5-1.5V9"/></svg>
+            </button>
+            <button id="dot-collapse" type="button" class="icon-btn" title="收起为悬浮球" aria-label="收起为悬浮球">
+              <svg class="icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 10l4-4 4 4"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="dot-progress-wrap">
+          <div class="dot-progress-meta">
+            <span id="dot-progress-label">等待蜂群任务</span>
+            <span id="dot-progress-pct">0%</span>
+          </div>
+          <div class="progress-bar"><div id="dot-progress-fill" class="progress-fill" style="width: 0%"></div></div>
+        </div>
+        <div id="dot-crew" class="dot-crew"></div>
+        <div id="dot-ticker" class="dot-ticker" title="点击跳转到消息板最新动态">暂无实时协作播报</div>
+      </div>
+    </aside>
+    <canvas id="pip-canvas" width="440" height="220" class="hidden"></canvas>
+    <video id="pip-video" class="hidden" muted playsinline></video>
 
     <main class="main">
       <!-- 1. Overview -->

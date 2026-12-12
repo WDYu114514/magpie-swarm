@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'none'; object-src 'none'">
+  <title>Magpie Dot 协作伙伴</title>
+  <script src="/preload.js"></script>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="mini-mode">
+  <div id="dot-card" class="dot-card">
+    <div class="dot-head">
+      <img id="dot-mascot" class="dot-mascot" src="/avatars/noted.png" alt="Dot Buddy">
+      <div class="dot-title-col">
+        <div id="dot-title" class="dot-title">Dot 协作伙伴</div>
+        <div id="dot-sub" class="dot-sub">连接中…</div>
+      </div>
+      <div class="dot-actions">
+        <button id="dot-pip" type="button" class="icon-btn" title="桌面置顶小窗 (画中画)" aria-label="桌面置顶小窗">
+          <svg class="icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><rect class="fill" x="8" y="7.5" width="4.5" height="3.8" rx="0.8"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="dot-progress-wrap">
+      <div class="dot-progress-meta">
+        <span id="dot-progress-label">等待蜂群任务</span>
+        <span id="dot-progress-pct">0%</span>
+      </div>
+      <div class="progress-bar"><div id="dot-progress-fill" class="progress-fill" style="width: 0%"></div></div>
+    </div>
+    <div id="dot-crew" class="dot-crew"></div>
+    <div id="dot-ticker" class="dot-ticker">暂无实时协作播报</div>
+  </div>
+  <canvas id="pip-canvas" width="440" height="220" class="hidden"></canvas>
+  <video id="pip-video" class="hidden" muted playsinline></video>
+  <script src="/mini.js"></script>
+</body>
+</html>

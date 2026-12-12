@@ -23,6 +23,8 @@ export function createSidecarHandlers({ client, manager, staticDir }) {
   return {
     staticRoutes: [
       { path: '/', file: 'index.html', contentType: 'text/html; charset=utf-8' },
+      { path: '/mini', file: 'mini.html', contentType: 'text/html; charset=utf-8' },
+      { path: '/mini.js', file: 'mini.js', contentType: 'application/javascript; charset=utf-8' },
       { path: '/styles.css', file: 'styles.css', contentType: 'text/css; charset=utf-8' },
       { path: '/app.js', file: 'app.js', contentType: 'application/javascript; charset=utf-8' },
     ],

@@ -1,26 +1,32 @@
 :root {
   color-scheme: light;
-  --ms-bg: var(--background, #f7f7f8);
+  --ms-bg: var(--background, #faf8f4);
   --ms-card: var(--card, #ffffff);
-  --ms-secondary: var(--secondary, #e6e7e9);
-  --ms-muted: var(--muted, #eff0f1);
-  --ms-fg: var(--foreground, #1d1f21);
-  --ms-fg-2: var(--secondary-foreground, #3d4348);
-  --ms-fg-muted: var(--muted-foreground, #5d676f);
-  --ms-fg-faint: var(--placeholder, #9da5ab);
-  --ms-border: var(--border, rgba(0, 0, 0, 0.08));
-  --ms-card-border: var(--card-border, rgba(0, 0, 0, 0.1));
-  --ms-primary: var(--primary, #007acc);
+  --ms-secondary: var(--secondary, #f2ede3);
+  --ms-muted: var(--muted, #f6f2ea);
+  --ms-fg: var(--foreground, #1e1b16);
+  --ms-fg-2: var(--secondary-foreground, #453e33);
+  --ms-fg-muted: var(--muted-foreground, #766c5d);
+  --ms-fg-faint: var(--placeholder, #a79c8b);
+  --ms-border: var(--border, rgba(120, 84, 24, 0.12));
+  --ms-card-border: var(--card-border, rgba(140, 96, 20, 0.16));
+  --ms-amber: #d97706;
+  --ms-amber-bright: #f59e0b;
+  --ms-amber-soft: color-mix(in srgb, var(--ms-amber-bright) 14%, transparent);
+  --ms-amber-glow: color-mix(in srgb, var(--ms-amber-bright) 28%, transparent);
+  --ms-primary: var(--primary, var(--ms-amber));
   --ms-primary-fg: var(--primary-foreground, #ffffff);
-  --ms-error: var(--error, #cb3d3d);
-  --ms-success: #63984f;
-  --ms-warning: #bca136;
-  --ms-hover: color-mix(in srgb, var(--ms-fg) 5%, transparent);
-  --ms-press: color-mix(in srgb, var(--ms-fg) 9%, transparent);
-  --ms-ring: color-mix(in srgb, var(--ms-primary) 70%, transparent);
-  --ms-line: color-mix(in srgb, var(--ms-fg) 8%, transparent);
-  --ms-fill: color-mix(in srgb, var(--ms-fg) 6%, transparent);
+  --ms-error: var(--error, #dc2626);
+  --ms-success: #16a34a;
+  --ms-warning: #d97706;
+  --ms-hover: color-mix(in srgb, var(--ms-amber-bright) 8%, transparent);
+  --ms-press: color-mix(in srgb, var(--ms-amber-bright) 14%, transparent);
+  --ms-ring: color-mix(in srgb, var(--ms-amber-bright) 65%, transparent);
+  --ms-line: color-mix(in srgb, var(--ms-fg) 9%, transparent);
+  --ms-fill: color-mix(in srgb, var(--ms-amber) 7%, transparent);
   --ms-field: color-mix(in srgb, var(--ms-fg) 4.5%, transparent);
+  --ms-glass: color-mix(in srgb, var(--ms-card) 86%, transparent);
+  --ms-shadow: 0 8px 28px rgba(45, 30, 8, 0.12);
   --ms-font: var(--font-family, "Google Sans Flex", "Google Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
   --ms-mono: var(--editor-font-family, "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
   --ms-radius: 8px;
@@ -34,12 +40,27 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --ms-success: #7aae66;
-  --ms-warning: #cab43e;
-  --ms-hover: color-mix(in srgb, var(--ms-fg) 6%, transparent);
-  --ms-press: color-mix(in srgb, var(--ms-fg) 11%, transparent);
-  --ms-fill: color-mix(in srgb, var(--ms-fg) 8%, transparent);
-  --ms-field: color-mix(in srgb, var(--ms-fg) 6.5%, transparent);
+  --ms-bg: var(--background, #111216);
+  --ms-card: var(--card, #181a20);
+  --ms-secondary: var(--secondary, #23252d);
+  --ms-muted: var(--muted, #1c1e26);
+  --ms-fg: var(--foreground, #f5f1ea);
+  --ms-fg-2: var(--secondary-foreground, #d3cbbd);
+  --ms-fg-muted: var(--muted-foreground, #9a9183);
+  --ms-fg-faint: var(--placeholder, #6a6358);
+  --ms-border: var(--border, rgba(251, 191, 36, 0.12));
+  --ms-card-border: var(--card-border, rgba(251, 191, 36, 0.18));
+  --ms-amber: #fbbf24;
+  --ms-amber-bright: #f59e0b;
+  --ms-success: #4ade80;
+  --ms-warning: #fbbf24;
+  --ms-error: #f87171;
+  --ms-hover: color-mix(in srgb, var(--ms-amber) 9%, transparent);
+  --ms-press: color-mix(in srgb, var(--ms-amber) 16%, transparent);
+  --ms-fill: color-mix(in srgb, var(--ms-amber) 9%, transparent);
+  --ms-field: color-mix(in srgb, #ffffff 6%, transparent);
+  --ms-glass: color-mix(in srgb, #181a20 88%, transparent);
+  --ms-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
 }
 
 * { box-sizing: border-box; }
@@ -239,8 +260,11 @@ button { cursor: pointer; }
   transition: background-color 0.12s ease;
 }
 .tab:hover { color: var(--ms-fg); }
-.tab.active { color: var(--ms-fg); }
-.tab.active::after { background: var(--ms-fg); }
+.tab.active { color: var(--ms-amber); }
+.tab.active::after {
+  background: linear-gradient(90deg, var(--ms-amber-bright), var(--ms-amber));
+  box-shadow: 0 0 8px var(--ms-amber-glow);
+}
 .tab-count {
   font-size: 11.5px;
   font-weight: 400;
@@ -264,6 +288,7 @@ button { cursor: pointer; }
   gap: 8px;
   min-width: 0;
   max-width: 100%;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .card-title { margin: 0; font-size: 13px; font-weight: 600; }
@@ -317,7 +342,12 @@ button { cursor: pointer; }
 }
 .btn:hover:not(:disabled) { filter: brightness(0.95); }
 .btn:disabled, .ghost-btn:disabled, .icon-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.btn-primary { background: var(--ms-primary); border-color: var(--ms-primary); color: var(--ms-primary-fg); }
+.btn-primary {
+  background: linear-gradient(135deg, var(--ms-amber-bright), var(--ms-amber));
+  border-color: transparent;
+  color: #1a1409;
+  font-weight: 600;
+}
 .btn-secondary { background: var(--ms-muted); }
 .btn-ghost, .ghost-btn { border: 0; background: transparent; color: var(--ms-fg-muted); padding: 0 8px; height: 28px; }
 .btn-ghost:hover:not(:disabled), .ghost-btn:hover:not(:disabled) { background: var(--ms-hover); color: var(--ms-fg); }
@@ -445,8 +475,13 @@ button { cursor: pointer; }
 .ov-card-err { border-color: color-mix(in srgb, var(--ms-error) 35%, var(--ms-card-border)); background: color-mix(in srgb, var(--ms-error) 5%, var(--ms-card)); }
 .ov-card-warn { border-color: color-mix(in srgb, var(--ms-warning) 40%, var(--ms-card-border)); background: color-mix(in srgb, var(--ms-warning) 5%, var(--ms-card)); }
 
-.progress-bar { height: 4px; background: var(--ms-fill); border-radius: 999px; overflow: hidden; }
-.progress-fill { height: 100%; background: var(--ms-primary); }
+.progress-bar { height: 5px; background: var(--ms-fill); border-radius: 999px; overflow: hidden; }
+.progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--ms-amber), var(--ms-amber-bright));
+  border-radius: 999px;
+  transition: width 0.35s ease;
+}
 
 /* Board Toolbar & Chat-Style Feed */
 .toolbar { display: flex; flex-direction: column; gap: 8px; }
@@ -791,3 +826,121 @@ button { cursor: pointer; }
 .legend-sticker { width: 68px; height: 68px; object-fit: contain; }
 .legend-cap { font-size: 11.5px; font-weight: 600; }
 .legend-use { font-size: 10px; color: var(--ms-fg-muted); line-height: 1.25; }
+
+/* Dot Companion Floating Widget & Mini Mode */
+.dot-dock {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  z-index: 40;
+  user-select: none;
+}
+.dot-orb {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  border: 2px solid var(--ms-amber);
+  background: var(--ms-glass);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--ms-shadow), 0 0 16px var(--ms-amber-glow);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  position: relative;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+.dot-orb:hover { transform: translateY(-2px) scale(1.04); }
+.dot-orb img { width: 38px; height: 38px; object-fit: contain; pointer-events: none; }
+.dot-orb-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--ms-amber-bright);
+  color: #1a1409;
+  font-size: 10px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 0 0 2px var(--ms-bg);
+}
+
+.dot-card {
+  width: min(286px, calc(100vw - 24px));
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 14px;
+  border: 1px solid var(--ms-card-border);
+  background: var(--ms-glass);
+  backdrop-filter: blur(16px);
+  box-shadow: var(--ms-shadow), inset 0 1px 0 color-mix(in srgb, var(--ms-amber) 22%, transparent);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dot-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  cursor: grab;
+}
+.dot-head:active { cursor: grabbing; }
+.dot-mascot {
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+  flex: none;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.2));
+  animation: dot-bob 2.6s ease-in-out infinite;
+}
+@keyframes dot-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+.dot-title-col { flex: 1; min-width: 0; }
+.dot-title { font-size: 12.5px; font-weight: 600; color: var(--ms-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dot-sub { font-size: 11px; color: var(--ms-fg-muted); display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dot-actions { display: flex; align-items: center; gap: 1px; flex: none; }
+
+.dot-progress-wrap { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.dot-progress-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 10.5px; color: var(--ms-fg-muted); font-variant-numeric: tabular-nums; }
+.dot-crew { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
+.dot-ticker {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  padding: 6px 8px;
+  border-radius: var(--r-md);
+  background: var(--ms-fill);
+  border-left: 2px solid var(--ms-amber);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ms-fg-2);
+  max-height: 3.1em;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  cursor: pointer;
+}
+.dot-ticker b { color: var(--ms-amber); font-weight: 600; }
+
+/* Standalone /mini companion page */
+body.mini-mode {
+  padding: 10px;
+  background: var(--ms-bg);
+  min-height: 100vh;
+  display: flex;
+  align-items: stretch;
+}
+body.mini-mode .dot-card {
+  width: 100%;
+  max-width: 100%;
+  flex: 1;
+  justify-content: space-between;
+}
+
