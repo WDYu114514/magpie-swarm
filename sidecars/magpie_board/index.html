@@ -190,6 +190,10 @@
             </label>
           </div>
           <label class="field">
+            <span class="field-label">头像（留空则按功能自动分配）</span>
+            <select id="add-worker-avatar" class="select"></select>
+          </label>
+          <label class="field">
             <span class="field-label">任务 Brief</span>
             <textarea id="add-worker-brief" class="textarea" rows="2" placeholder="描述职责、负责文件与完成标准…"></textarea>
           </label>
@@ -275,6 +279,16 @@
             <button id="btn-save-presets" type="button" class="btn btn-primary btn-sm">保存配置</button>
             <button id="btn-send-to-chat" type="button" class="btn btn-secondary btn-sm">发送配模到对话</button>
           </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">成员头像分配规则</h2>
+              <p class="card-sub">按角色与名称关键词自动分配；出错时叠加晕圈角标，终止后叠加睡觉角标。也可在添加成员时手动指定。</p>
+            </div>
+          </div>
+          <div id="avatar-legend" class="legend-grid"></div>
         </section>
 
         <section class="card">

@@ -12,6 +12,7 @@
     quotas: [],
     presets: { default_model: '', default_reasoning_effort: '', roles: {} },
     swarms: [],
+    avatars: [],
     knownSwarmIds: new Set(),
     lastSwarmOptionsKey: '',
     lastBoardRenderKey: '',
@@ -108,6 +109,8 @@
     addWorkerMode: document.getElementById('add-worker-mode'),
     addWorkerWorkspace: document.getElementById('add-worker-workspace'),
     addWorkerBrief: document.getElementById('add-worker-brief'),
+    addWorkerAvatar: document.getElementById('add-worker-avatar'),
+    avatarLegend: document.getElementById('avatar-legend'),
     btnAddWorker: document.getElementById('btn-add-worker'),
     btnCancelAddMember: document.getElementById('btn-cancel-add-member'),
     workersList: document.getElementById('workers-list'),
@@ -146,6 +149,83 @@
   };
 
   let toastTimer = null;
+
+  function memberByName(name) {
+    return (state.snapshot?.status?.members || []).find((m) => m.name === name) || null;
+  }
+
+  function avatarKeyFor(name) {
+    const m = memberByName(name);
+    if (m?.avatar) return m.avatar;
+    return name === 'coordinator' ? 'noted' : 'same';
+  }
+
+  function avatarImg(key, { size = 22, cls = '', title = '' } = {}) {
+    const img = document.createElement('img');
+    img.className = `avatar ${cls}`.trim();
+    img.src = `/avatars/${key}-avatar.png`;
+    img.width = size;
+    img.height = size;
+    img.alt = key;
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    if (title) img.title = title;
+    return img;
+  }
+
+  function memberAvatar(m, size) {
+    const wrap = document.createElement('span');
+    wrap.className = `avatar-wrap state-${m?.killed ? 'killed' : m?.state || 'waiting'}`;
+    wrap.style.width = `${size}px`;
+    wrap.style.height = `${size}px`;
+    const key = m?.avatar || 'same';
+    const meta = state.avatars.find((a) => a.key === key);
+    wrap.appendChild(avatarImg(key, { size, title: meta ? `${meta.label} · ${meta.zh}` : key }));
+    if (m?.state_avatar) {
+      const badge = avatarImg(m.state_avatar, { size: Math.max(14, Math.round(size * 0.45)), cls: 'avatar-badge' });
+      badge.title = m.state_avatar === 'dizzy' ? '出错' : '已终止';
+      wrap.appendChild(badge);
+    } else {
+      const dot = document.createElement('span');
+      dot.className = 'avatar-dot';
+      wrap.appendChild(dot);
+    }
+    return wrap;
+  }
+
+  function renderAvatarControls() {
+    if (els.addWorkerAvatar) {
+      const prev = els.addWorkerAvatar.value;
+      els.addWorkerAvatar.innerHTML = '<option value="">自动（按功能分配）</option>';
+      for (const a of state.avatars) {
+        const opt = document.createElement('option');
+        opt.value = a.key;
+        opt.textContent = `${a.label} · ${a.zh}`;
+        els.addWorkerAvatar.appendChild(opt);
+      }
+      els.addWorkerAvatar.value = prev;
+    }
+    if (els.avatarLegend) {
+      els.avatarLegend.innerHTML = '';
+      for (const a of state.avatars) {
+        const cell = document.createElement('div');
+        cell.className = 'legend-cell';
+        const img = document.createElement('img');
+        img.className = 'legend-sticker';
+        img.src = `/avatars/${a.key}.png`;
+        img.alt = a.label;
+        img.loading = 'lazy';
+        const cap = document.createElement('div');
+        cap.className = 'legend-cap';
+        cap.textContent = a.zh;
+        const use = document.createElement('div');
+        use.className = 'legend-use';
+        use.textContent = a.use;
+        cell.append(img, cap, use);
+        els.avatarLegend.appendChild(cell);
+      }
+    }
+  }
   function showToast(msg) {
     els.toast.textContent = msg;
     els.toast.classList.remove('hidden');
@@ -457,8 +537,9 @@
       nowChips.className = 'chips';
       for (const [mName, mStatus] of Object.entries(viewJson.now)) {
         const chip = document.createElement('span');
-        chip.className = 'chip';
-        chip.textContent = `${mName}: ${String(mStatus || '')}`;
+        chip.className = 'chip chip-avatar';
+        chip.appendChild(avatarImg(avatarKeyFor(mName), { size: 16 }));
+        chip.appendChild(document.createTextNode(`${mName}: ${String(mStatus || '')}`));
         nowChips.appendChild(chip);
       }
       els.ovGoal.appendChild(nowChips);
@@ -786,6 +867,7 @@
         head.className = 'msg-head';
         const left = document.createElement('div');
         left.className = 'msg-left';
+        left.appendChild(avatarImg(avatarKeyFor(post.agent), { size: 22, cls: 'msg-avatar' }));
         const author = document.createElement('span');
         author.className = 'msg-author';
         author.textContent = post.agent;
@@ -900,8 +982,7 @@
       head.className = 'worker-head';
       const left = document.createElement('div');
       left.className = 'title-wrap';
-      const dot = document.createElement('span');
-      dot.className = `dot dot-${m.state || 'waiting'}`;
+      const avatarEl = memberAvatar(m, 36);
       const name = document.createElement('span');
       name.className = 'worker-name';
       name.textContent = m.name;
@@ -912,7 +993,7 @@
       stateBadge.className =
         m.state === 'error' ? 'badge badge-err' : m.state === 'working' ? 'badge badge-ok' : 'badge badge-muted';
       stateBadge.textContent = m.activity ? `${m.state}: ${m.activity}` : m.state;
-      left.append(dot, name, roleBadge, stateBadge);
+      left.append(avatarEl, name, roleBadge, stateBadge);
 
       const right = document.createElement('div');
       right.className = 'action-bar';
@@ -1110,7 +1191,7 @@
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const dist = Math.hypot(dx, dy) || 1;
-      const pad = 26;
+      const pad = 30;
       const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
       line.setAttribute('x1', String(a.x + (dx / dist) * pad));
       line.setAttribute('y1', String(a.y + (dy / dist) * pad));
@@ -1126,26 +1207,43 @@
 
     for (const [name, pos] of coords.entries()) {
       const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-      const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-      const w = Math.max(74, name.length * 7.5 + 28);
-      rect.setAttribute('x', String(pos.x - w / 2));
-      rect.setAttribute('y', String(pos.y - 13));
-      rect.setAttribute('width', String(w));
-      rect.setAttribute('height', '26');
-      rect.setAttribute('rx', '13');
-      rect.setAttribute('fill', 'var(--ms-card)');
-      rect.setAttribute('stroke', pos.member.state === 'working' ? 'var(--ms-primary)' : 'var(--ms-border)');
-      rect.setAttribute('stroke-width', pos.member.state === 'working' ? '2' : '1');
+      const R = 22;
+      const ring = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      ring.setAttribute('cx', String(pos.x));
+      ring.setAttribute('cy', String(pos.y));
+      ring.setAttribute('r', String(R + 2));
+      ring.setAttribute('fill', 'var(--ms-card)');
+      const st = pos.member.killed ? 'killed' : pos.member.state;
+      ring.setAttribute(
+        'stroke',
+        st === 'working' ? 'var(--ms-success)' : st === 'error' ? 'var(--ms-error)' : 'var(--ms-border)',
+      );
+      ring.setAttribute('stroke-width', st === 'working' || st === 'error' ? '2.5' : '1');
+      if (st === 'working') ring.setAttribute('class', 'graph-ring-working');
+
+      const img = document.createElementNS('http://www.w3.org/2000/svg', 'image');
+      img.setAttribute('href', `/avatars/${pos.member.avatar || avatarKeyFor(name)}-avatar.png`);
+      img.setAttribute('x', String(pos.x - R));
+      img.setAttribute('y', String(pos.y - R));
+      img.setAttribute('width', String(R * 2));
+      img.setAttribute('height', String(R * 2));
+      if (st === 'killed') img.setAttribute('opacity', '0.4');
 
       const txt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
       txt.setAttribute('x', String(pos.x));
-      txt.setAttribute('y', String(pos.y + 4));
+      txt.setAttribute('y', String(pos.y + R + 14));
       txt.setAttribute('text-anchor', 'middle');
       txt.setAttribute('font-size', '11');
       txt.setAttribute('font-family', 'var(--ms-mono)');
       txt.setAttribute('fill', 'var(--ms-fg)');
+      txt.setAttribute('stroke', 'var(--ms-card)');
+      txt.setAttribute('stroke-width', '3.5');
+      txt.setAttribute('paint-order', 'stroke');
+      txt.setAttribute('stroke-linejoin', 'round');
       txt.textContent = name;
-      g.append(rect, txt);
+      const tip = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+      tip.textContent = `${name} · ${pos.member.role} · ${st}`;
+      g.append(tip, ring, img, txt);
       svg.appendChild(g);
     }
   }
@@ -1377,6 +1475,7 @@
       state.quotas = Array.isArray(data.quotas) ? data.quotas : [];
       state.presets = data.presets || { default_model: '', default_reasoning_effort: '', roles: {} };
       state.swarms = Array.isArray(data.swarms) ? data.swarms : [];
+      state.avatars = Array.isArray(data.avatars) ? data.avatars : [];
       state.knownSwarmIds = new Set(state.swarms.map((s) => s.swarm_id));
       state.lastSwarmOptionsKey = '';
       state.lastBoardRenderKey = '';
@@ -1386,6 +1485,7 @@
       renderSwarmSelector();
       renderModelsTab();
       renderRoleChips();
+      renderAvatarControls();
       populateModelSelect(els.addWorkerModel, els.addWorkerModel.value || state.presets.default_model, { allowEmpty: true });
       populateEffortSelect(els.addWorkerEffort, els.addWorkerModel.value || state.presets.default_model, els.addWorkerEffort.value);
       await refreshCurrentSwarm({ force: true });
@@ -1615,6 +1715,7 @@
           workspace: els.addWorkerWorkspace.value,
           channels,
           brief,
+          avatar: els.addWorkerAvatar?.value || undefined,
         }),
       });
       els.addWorkerBrief.value = '';
@@ -1819,6 +1920,9 @@
   window.addEventListener('focus', () => {
     runPollTick();
   });
+
+  const initialTab = String(window.location.hash || '').replace(/^#/, '');
+  if (initialTab && els.panels[initialTab]) switchTab(initialTab);
 
   loadBootstrap().then(startPolling);
 })();

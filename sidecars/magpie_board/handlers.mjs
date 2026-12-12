@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { AVATARS } from '../../server/avatars.mjs';
 import { NATIVE_MODELS, isNativeModel } from '../../server/native-models.mjs';
 
 function resolveCwdInput(rawCwd) {
@@ -28,6 +29,15 @@ export function createSidecarHandlers({ client, manager, staticDir }) {
 
     readStatic(file) {
       return readAsset(file);
+    },
+
+    avatarRoutes: AVATARS.flatMap((a) => [
+      { path: `/avatars/${a.key}.png`, file: `${a.key}.png` },
+      { path: `/avatars/${a.key}-avatar.png`, file: `${a.key}-avatar.png` },
+    ]),
+
+    readAvatar(file) {
+      return fs.readFileSync(path.join(staticDir, 'avatars', path.basename(file)));
     },
 
     async getBootstrap() {
@@ -58,6 +68,7 @@ export function createSidecarHandlers({ client, manager, staticDir }) {
         models: [...NATIVE_MODELS, ...gatewayModels],
         quotas: Array.isArray(quotasRes?.data) ? quotasRes.data : [],
         presets: manager.getPresets(),
+        avatars: AVATARS,
         swarms: manager.listSwarms(),
       };
     },

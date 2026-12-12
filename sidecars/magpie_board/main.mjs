@@ -44,6 +44,17 @@ for (const route of handlers.staticRoutes) {
 }
 
 app.api('/api/bootstrap', () => handlers.getBootstrap(), 'GET');
+for (const route of handlers.avatarRoutes) {
+  app.api(
+    route.path,
+    () =>
+      new Response(handlers.readAvatar(route.file), {
+        contentType: 'image/png',
+        headers: { 'Cache-Control': 'public, max-age=86400' },
+      }),
+    'GET',
+  );
+}
 app.api('/api/swarms', () => handlers.getSwarms(), 'GET');
 app.api('/api/swarm', (data) => handlers.getSwarm(data), 'GET');
 app.api('/api/swarm/raw', (data) => handlers.getSwarmRaw(data), 'GET');

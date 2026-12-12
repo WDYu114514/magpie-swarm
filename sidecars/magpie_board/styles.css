@@ -486,3 +486,71 @@ code {
   border: 1px dashed var(--ms-border);
   border-radius: 6px;
 }
+
+/* Bee sticker avatars */
+.avatar {
+  display: inline-block;
+  border-radius: 50%;
+  flex-shrink: 0;
+  object-fit: cover;
+  background: #fff1c4;
+  vertical-align: middle;
+}
+.msg-avatar { align-self: center; box-shadow: 0 0 0 1px var(--ms-border); }
+.avatar-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--ms-border);
+}
+.avatar-wrap .avatar { width: 100%; height: 100%; }
+.avatar-wrap.state-working { box-shadow: 0 0 0 2px var(--ms-success); animation: ms-pulse 1.6s ease-in-out infinite; }
+.avatar-wrap.state-error { box-shadow: 0 0 0 2px var(--ms-error); }
+.avatar-wrap.state-killed { filter: grayscale(1); opacity: 0.6; }
+.avatar-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--ms-card);
+  background: var(--ms-fg-muted);
+}
+.state-working .avatar-dot { background: var(--ms-success); }
+.state-waiting .avatar-dot { background: var(--ms-card); box-shadow: inset 0 0 0 2px var(--ms-success); }
+.avatar-badge {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  border: 2px solid var(--ms-card);
+  background: #fff1c4;
+}
+.state-killed .avatar-badge { filter: none; }
+@keyframes ms-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--ms-success) 90%, transparent); }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--ms-success) 35%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .avatar-wrap.state-working { animation: none; }
+}
+.chip-avatar { display: inline-flex; align-items: center; gap: 4px; cursor: default; }
+.graph-ring-working { animation: ms-ring 1.6s ease-in-out infinite; }
+@keyframes ms-ring { 50% { stroke-opacity: 0.35; } }
+
+.legend-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+.legend-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px;
+  border: 1px solid var(--ms-border);
+  border-radius: 6px;
+  background: var(--ms-fill);
+  text-align: center;
+}
+.legend-sticker { width: 72px; height: 72px; object-fit: contain; }
+.legend-cap { font-size: 11.5px; font-weight: 600; }
+.legend-use { font-size: 10px; color: var(--ms-fg-muted); line-height: 1.25; }

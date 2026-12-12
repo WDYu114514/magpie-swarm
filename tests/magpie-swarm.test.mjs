@@ -17,6 +17,7 @@ import {
   mentionsOf,
 } from '../server/channels.mjs';
 import { MagpieClient } from '../server/magpie-client.mjs';
+import { AVATARS, resolveAvatar, resolveStateAvatar } from '../server/avatars.mjs';
 import { SwarmManager } from '../server/swarm-manager.mjs';
 import { createWorkerToolkit, resolveSafePath } from '../server/worker-tools.mjs';
 import { createSidecarHandlers } from '../sidecars/magpie_board/handlers.mjs';
@@ -931,6 +932,13 @@ test('sidecar.json is valid and magpie_board main.mjs boots via sidecar_sdk', as
     const bootJson = await bootRes.json();
     assert.equal(bootJson.models[0].id, 'antigravity/inherit');
     assert.ok(bootJson.models.some((m) => m.id === 'auto/boot-model'));
+    assert.equal(bootJson.avatars.length, 12);
+
+    const avatarRes = await fetch(`http://127.0.0.1:${port}/avatars/noted-avatar.png`);
+    assert.equal(avatarRes.status, 200);
+    assert.match(avatarRes.headers.get('content-type') || '', /image\/png/);
+    const avatarBuf = Buffer.from(await avatarRes.arrayBuffer());
+    assert.equal(avatarBuf.subarray(1, 4).toString('ascii'), 'PNG');
   } finally {
     child.kill();
     await gateway.close();
@@ -1194,6 +1202,69 @@ test('setModel resume merges consecutive user turns with bounded updates and Mon
     manager.postMessage({ swarm_id: 'hardening', text: '@monitor resume', from: 'coordinator' });
     assert.equal(manager.monitorStates.get('hardening:monitor')?.dormant, false);
 
+    manager.shutdown();
+  } finally {
+    await gateway.close();
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('Bee sticker avatars are assigned by function, overridable, and exposed in status', async () => {
+  // Every catalog entry has both asset files on disk
+  for (const a of AVATARS) {
+    for (const suffix of ['', '-avatar']) {
+      const file = path.join(PLUGIN_ROOT, 'sidecars', 'magpie_board', 'avatars', `${a.key}${suffix}.png`);
+      assert.ok(fs.existsSync(file), `missing ${file}`);
+    }
+  }
+
+  assert.equal(resolveAvatar({ name: 'coordinator', role: 'coordinator' }), 'noted');
+  assert.equal(resolveAvatar({ name: 'narrator', role: 'narrator' }), 'spill');
+  assert.equal(resolveAvatar({ name: 'monitor', role: 'monitor' }), 'no-thoughts');
+  assert.equal(resolveAvatar({ name: 'qa', role: 'verifier' }), 'nope');
+  assert.equal(resolveAvatar({ name: 'code-reviewer', role: 'worker' }), 'nope');
+  assert.equal(resolveAvatar({ name: 'bug-fixer', role: 'worker' }), 'im-fine');
+  assert.equal(resolveAvatar({ name: 'researcher-2', role: 'worker' }), 'processing');
+  assert.equal(resolveAvatar({ name: 'workflow-editor', role: 'worker' }), 'obsessed');
+  assert.equal(resolveAvatar({ name: 'ui-designer', role: 'worker' }), 'love');
+  assert.equal(resolveAvatar({ name: 'setup-architect', role: 'worker' }), 'small-win');
+  assert.equal(resolveAvatar({ name: 'github-integrator', role: 'worker' }), 'small-win');
+  assert.equal(resolveAvatar({ name: 'sub', role: 'worker', added_by: 'alice' }), 'same');
+  assert.equal(resolveAvatar({ name: 'builder', role: 'worker', avatar: 'love' }), 'love');
+  assert.equal(resolveStateAvatar({ state: 'error' }), 'dizzy');
+  assert.equal(resolveStateAvatar({ state: 'killed' }), 'sleepy');
+  assert.equal(resolveStateAvatar({ state: 'working' }), null);
+
+  const ws = makeTempDir('magpie-avatar-ws-');
+  const stateDir = makeTempDir('magpie-avatar-state-');
+  const gateway = await createMockGateway(async ({ method, path: reqPath }) => {
+    if (reqPath === '/v1/models') return { body: { object: 'list', data: [{ id: 'auto/m', owned_by: 't' }] } };
+    if (reqPath === '/v1/magpie/route') return { body: { route: null } };
+    if (method === 'POST' && reqPath === '/v1/chat/completions') {
+      return { body: { choices: [{ message: { role: 'assistant', content: 'ok' } }] } };
+    }
+    return { status: 404, body: {} };
+  });
+  try {
+    const manager = new SwarmManager({ client: new MagpieClient({ baseUrl: gateway.url }), stateDir });
+    manager.createSwarm({ swarm_id: 'av', title: 'Avatars', cwd: ws });
+    const added = await manager.addWorker({ swarm_id: 'av', name: 'doc-writer', model: 'auto/m', brief: 'write docs' });
+    assert.equal(added.added[0].avatar, 'obsessed');
+    await manager.addWorker({ swarm_id: 'av', name: 'pal', model: 'auto/m', brief: 'x', avatar: 'love' });
+    await assert.rejects(
+      () => manager.addWorker({ swarm_id: 'av', name: 'bad', model: 'auto/m', brief: 'x', avatar: 'unicorn' }),
+      /Unknown avatar/,
+    );
+    await manager.waitForActivity({ swarm_id: 'av', since: 0, wait_for: 'idle', timeout_seconds: 5 });
+    manager.killWorker({ swarm_id: 'av', name: 'pal' });
+
+    const st = manager.getStatus({ swarm_id: 'av' });
+    const byName = Object.fromEntries(st.members.map((m) => [m.name, m]));
+    assert.equal(byName.coordinator.avatar, 'noted');
+    assert.equal(byName['doc-writer'].avatar, 'obsessed');
+    assert.equal(byName.pal.avatar, 'love');
+    assert.equal(byName.pal.state_avatar, 'sleepy');
     manager.shutdown();
   } finally {
     await gateway.close();

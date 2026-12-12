@@ -18,6 +18,7 @@ import {
   mentionsIn,
   mentionsOf,
 } from './channels.mjs';
+import { normalizeAvatarInput, resolveAvatar, resolveStateAvatar } from './avatars.mjs';
 import { isNativeModel, parseNativeModelTier } from './native-models.mjs';
 import { readPresets, resolvePresetForRole, writePresets } from './presets.mjs';
 import { createWorkerToolkit } from './worker-tools.mjs';
@@ -1260,8 +1261,10 @@ export class SwarmManager extends EventEmitter {
     tasks,
     n,
     channels,
+    avatar,
     added_by = 'coordinator',
   }) {
+    const explicitAvatar = normalizeAvatarInput(avatar);
     const targetSwarmId = swarm_id ? String(swarm_id).trim() : 'default';
     let swarm;
     try {
@@ -1455,6 +1458,7 @@ export class SwarmManager extends EventEmitter {
         model: effectiveModel,
         reasoning_effort: effectiveEffort ? String(effectiveEffort).trim() : null,
         role: effectiveRole,
+        avatar: explicitAvatar,
         mode: effectiveMode,
         workspace_mode: effectiveWorkspace,
         workspace_path: workerWorkspacePath,
@@ -1562,6 +1566,7 @@ export class SwarmManager extends EventEmitter {
       spawned.push({
         name: member.name,
         role: member.role,
+        avatar: resolveAvatar(member),
         backend: member.backend,
         conversation_id: member.conversation_id,
         model: member.model,
@@ -1679,6 +1684,8 @@ export class SwarmManager extends EventEmitter {
         return {
           name: m.name,
           role: r,
+          avatar: resolveAvatar({ ...m, role: r }),
+          state_avatar: resolveStateAvatar(m),
           added_by: m.added_by || 'coordinator',
           backend: m.backend || 'magpie',
           conversation_id: m.conversation_id || null,

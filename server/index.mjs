@@ -183,6 +183,12 @@ server.registerTool(
           description: 'Optional slice targets spawning `<name>-1..k` in parallel.',
         },
         n: { type: 'integer', description: 'Optional homogeneous copy count spawning `<name>-1..n`.' },
+        avatar: {
+          type: 'string',
+          enum: ['noted', 'spill', 'no-thoughts', 'nope', 'processing', 'im-fine', 'obsessed', 'love', 'small-win', 'same', 'dizzy', 'sleepy'],
+          description:
+            'Optional bee sticker avatar for the sidebar UI. Omit to auto-assign by function: coordinator=noted, narrator=spill, monitor=no-thoughts, verifier/review/test=nope, research=processing, debug/fix=im-fine, writer/editor/docs=obsessed, design/ui=love, build/setup/integrate=small-win, helper=same.',
+        },
       },
       required: ['name', 'brief'],
     },
