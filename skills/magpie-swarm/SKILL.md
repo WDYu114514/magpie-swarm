@@ -5,6 +5,8 @@ description: Orchestrate one-shot subagents and native-parity parallel multi-mod
 
 # Magpie Swarm Playbook (Native Swarm Parity + Free Model Selection)
 
+**Trigger rule**: Whenever the user invokes `/magpie-swarm <task>` (or `/magpie-swarm` alone), **unconditionally start a swarm session** via `magpie_swarm_create` (passing `conversation_id`) and `magpie_swarm_add` to execute `<task>`, unless the user explicitly asks to inspect, debug, or modify the `magpie-swarm` plugin source code itself.
+
 Except for **model selection** (where any Magpie gateway model or `antigravity/*` native Gemini tier may be chosen per role), follow Antigravity's native `/swarm` workflow:
 
 ## 1. Check available models and quotas
