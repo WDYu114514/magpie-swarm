@@ -1322,3 +1322,162 @@ test('Swarms can be bound to conversation_id and filtered per conversation in ma
     fs.rmSync(stateDir, { recursive: true, force: true });
   }
 });
+
+test('Regression: dangling symlink blocked, truncated SSE rejected, MCP batch [null] survives, and cross-process kill/seq/metadata hold', async (t) => {
+  // 1. Symlink / junction escape blocked (#11)
+  const ws = makeTempDir('magpie-sym-ws-');
+  const outside = makeTempDir('magpie-sym-out-');
+  const outsideTarget = path.join(outside, 'created-outside.txt');
+  const linkPath = path.join(ws, 'dangling_link');
+  let symlinkCreated = false;
+  let linkIsDir = false;
+  try {
+    if (process.platform === 'win32') {
+      fs.symlinkSync(outside, linkPath, 'junction');
+      symlinkCreated = fs.lstatSync(linkPath).isSymbolicLink();
+      linkIsDir = true;
+    } else {
+      fs.symlinkSync(outsideTarget, linkPath);
+      symlinkCreated = fs.lstatSync(linkPath).isSymbolicLink();
+    }
+  } catch {
+    // Skip only symlink sub-check if OS/sandbox forbids symlinks
+  }
+  try {
+    if (symlinkCreated) {
+      const targetRel = linkIsDir ? 'dangling_link/new_dir/created-outside.txt' : 'dangling_link';
+      const targetAbs = linkIsDir ? path.join(outside, 'new_dir', 'created-outside.txt') : outsideTarget;
+      assert.throws(() => resolveSafePath(ws, targetRel), /escapes workspace boundary/);
+      const rw = createWorkerToolkit({ workspacePath: ws, mode: 'readwrite' });
+      await assert.rejects(
+        () => rw.execute('write_file', { path: targetRel, content: 'marker' }),
+        /escapes workspace boundary/,
+      );
+      assert.equal(fs.existsSync(targetAbs), false);
+    }
+
+    // 2. Truncated SSE without [DONE] or finish_reason must not return stop (#5)
+    let sseCalls = 0;
+    const sseGw = await createMockGateway(async ({ path: reqPath, res }) => {
+      if (reqPath !== '/v1/chat/completions') return { status: 404, body: {} };
+      sseCalls += 1;
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: 'partial' } }] })}\n\n`);
+      res.end();
+      return { handled: true };
+    });
+    try {
+      const sseClient = new MagpieClient({ baseUrl: sseGw.url, retryDelayMs: 5 });
+      await assert.rejects(
+        () => sseClient.chatCompletions({ model: 'auto/x', messages: [{ role: 'user', content: 'hi' }], maxRetries: 1 }),
+        /without \[DONE\] or finish_reason/,
+      );
+      assert.equal(sseCalls, 2);
+    } finally {
+      await sseGw.close();
+    }
+
+    // 3. MCP batch [null] does not crash process and returns -32600 (#6)
+    const mcpChild = spawn('node', ['server/index.mjs'], {
+      cwd: PLUGIN_ROOT,
+      env: { ...process.env, MAGPIE_BASE_URL: 'http://127.0.0.1:1' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    try {
+      mcpChild.stdin.write('[null]\n');
+      mcpChild.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 99, method: 'ping' }) + '\n');
+      let out = '';
+      const deadline = Date.now() + 4000;
+      while (Date.now() < deadline && !out.includes('"id":99')) {
+        await new Promise((r) => setTimeout(r, 30));
+        const chunk = mcpChild.stdout.read();
+        if (chunk) out += chunk.toString('utf8');
+      }
+      assert.match(out, /"-32600"|Invalid Request/);
+      assert.match(out, /"id":99/);
+    } finally {
+      mcpChild.kill();
+    }
+
+    // 4. Cross-process kill, metadata preservation, monotonic seq, and setModel await race (#1, #2, #3, #7)
+    const stateDir = makeTempDir('magpie-xkill-state-');
+    let releaseWorker;
+    const workerGate = new Promise((r) => { releaseWorker = r; });
+    let validateGateResolve;
+    const validateGate = new Promise((r) => { validateGateResolve = r; });
+    let holdListModels = false;
+
+    const gw = await createMockGateway(async ({ method, path: reqPath }) => {
+      if (reqPath === '/v1/models') {
+        if (holdListModels) await validateGate;
+        return { body: { object: 'list', data: [{ id: 'auto/a', owned_by: 't' }, { id: 'auto/b', owned_by: 't' }] } };
+      }
+      if (reqPath === '/v1/magpie/route') return { body: { route: null } };
+      if (method === 'POST' && reqPath === '/v1/chat/completions') {
+        await workerGate;
+        return { body: { choices: [{ message: { role: 'assistant', content: 'finished despite kill' } }] } };
+      }
+      return { status: 404, body: {} };
+    });
+
+    try {
+      const mgrA = new SwarmManager({ client: new MagpieClient({ baseUrl: gw.url, retryDelayMs: 5 }), stateDir });
+      const mgrB = new SwarmManager({ client: new MagpieClient({ baseUrl: gw.url, retryDelayMs: 5 }), stateDir });
+
+      mgrA.createSwarm({ swarm_id: 'xrace', title: 'check', cwd: ws });
+      await mgrA.addWorker({ swarm_id: 'xrace', name: 'w1', model: 'auto/a', brief: 'work slowly' });
+
+      // While A has an active turn on w1, B kills w1, renames swarm, and posts
+      mgrB.killWorker({ swarm_id: 'xrace', name: 'w1' });
+      mgrB.setTitle({ swarm_id: 'xrace', title: 'external-new-title' });
+      const postB = mgrB.postMessage({ swarm_id: 'xrace', text: 'external post', from: 'coordinator' });
+      const postA = mgrA.postMessage({ swarm_id: 'xrace', text: 'active-owner post', from: 'coordinator' });
+      assert.notEqual(postB.seq, postA.seq);
+
+      // Release A's delayed completion -> w1 must remain killed, title must remain external-new-title
+      releaseWorker();
+      await new Promise((r) => setTimeout(r, 80));
+
+      const st = mgrB.getStatus({ swarm_id: 'xrace' });
+      assert.equal(st.title, 'external-new-title');
+      assert.equal(st.members.find((m) => m.name === 'w1').state, 'killed');
+      assert.equal(mgrB.readBoard({ swarm_id: 'xrace' }).posts.some((p) => p.text.includes('finished despite kill')), false);
+
+      // setModel await race (#7): worker transitions to working while _validateModel awaits -> must reject
+      await mgrA.addWorker({ swarm_id: 'xrace', name: 'w2', model: 'auto/a', brief: 'done' });
+      // Ensure w2 is waiting first (workerGate already resolved)
+      await mgrA.waitForActivity({ swarm_id: 'xrace', since: 0, wait_for: 'idle', timeout_seconds: 5 });
+      holdListModels = true;
+      const swapPromise = mgrA.setModel({ swarm_id: 'xrace', name: 'w2', model: 'auto/b', resume: false });
+      await new Promise((r) => setTimeout(r, 20));
+      const swLoaded = mgrA._loadSwarm('xrace');
+      swLoaded.members.w2.state = 'working';
+      mgrA._saveMembers(swLoaded, { dirtyMembers: ['w2'] });
+      validateGateResolve();
+      await assert.rejects(() => swapPromise, /currently working/);
+
+      mgrA.shutdown();
+      mgrB.shutdown();
+    } finally {
+      await gw.close();
+      fs.rmSync(stateDir, { recursive: true, force: true });
+    }
+
+    // 5. Static frontend safety checks (#4, #8, #9, #10)
+    const appJs = fs.readFileSync(path.join(PLUGIN_ROOT, 'sidecars', 'magpie_board', 'app.js'), 'utf8');
+    assert.match(appJs, /snapshotGen/);
+    assert.match(appJs, /cardSwarmId/);
+    assert.match(appJs, /if \(els\.gwBadgeText\) els\.gwBadgeText\.textContent = '加载失败'/);
+    const miniJs = fs.readFileSync(path.join(PLUGIN_ROOT, 'sidecars', 'magpie_board', 'mini.js'), 'utf8');
+    assert.match(miniJs, /\/avatars\/\$\{s\.mascotKey\}\.png/);
+  } finally {
+    if (symlinkCreated) {
+      try {
+        if (linkIsDir) fs.rmdirSync(linkPath);
+        else fs.unlinkSync(linkPath);
+      } catch {}
+    }
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});

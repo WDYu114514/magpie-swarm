@@ -21,6 +21,7 @@
     lastMembersRenderKey: '',
     pollBusy: false,
     selectedSwarmId: '',
+    snapshotGen: 0,
     snapshot: null,
     rawFiles: { members: '', board: '', view: '' },
     activeRawKey: 'members',
@@ -1103,6 +1104,7 @@
       return;
     }
 
+    const cardSwarmId = state.snapshot?.status?.swarm_id || state.selectedSwarmId;
     for (const m of visible) {
       const card = document.createElement('div');
       card.className = `worker-card${m.killed ? ' killed' : ''}`;
@@ -1145,11 +1147,12 @@
         killBtn.className = 'btn btn-danger btn-sm';
         killBtn.textContent = m.workspace_mode !== 'inherit' ? 'Kill + 清理' : 'Kill';
         killBtn.onclick = async () => {
+          if (!cardSwarmId || cardSwarmId !== state.selectedSwarmId) return;
           try {
             await apiJson('/api/swarms/kill', {
               method: 'POST',
               body: JSON.stringify({
-                swarm_id: state.selectedSwarmId,
+                swarm_id: cardSwarmId,
                 name: m.name,
                 cleanup_worktree: m.workspace_mode !== 'inherit',
               }),
@@ -1202,12 +1205,13 @@
         swapBtn.className = 'btn btn-secondary btn-sm';
         swapBtn.textContent = m.state === 'error' ? '切换模型并恢复' : '切换模型';
         swapBtn.onclick = async () => {
+          if (!cardSwarmId || cardSwarmId !== state.selectedSwarmId) return;
           try {
             swapBtn.disabled = true;
             await apiJson('/api/swarms/model', {
               method: 'POST',
               body: JSON.stringify({
-                swarm_id: state.selectedSwarmId,
+                swarm_id: cardSwarmId,
                 name: m.name,
                 model: swapSelect.value,
                 resume: true,
@@ -1577,7 +1581,9 @@
 
   async function refreshCurrentSwarm({ fromPoll = false, force = false } = {}) {
     const forceRender = force || !fromPoll;
-    if (!state.selectedSwarmId) {
+    const targetSwarmId = state.selectedSwarmId;
+    const gen = ++state.snapshotGen;
+    if (!targetSwarmId) {
       state.snapshot = null;
       renderHeader();
       renderOverview();
@@ -1590,7 +1596,11 @@
       return;
     }
     try {
-      state.snapshot = await apiJson(`/api/swarm?swarm_id=${encodeURIComponent(state.selectedSwarmId)}&since=0`);
+      const nextSnapshot = await apiJson(`/api/swarm?swarm_id=${encodeURIComponent(targetSwarmId)}&since=0`);
+      if (gen !== state.snapshotGen || targetSwarmId !== state.selectedSwarmId) {
+        return;
+      }
+      state.snapshot = nextSnapshot;
       renderHeader();
       renderOverview();
       renderChannelControls();
@@ -1600,11 +1610,17 @@
       renderGraph();
       renderDotCompanion();
       if (state.activeTab === 'raw') {
-        const rawRes = await apiJson(`/api/swarm/raw?swarm_id=${encodeURIComponent(state.selectedSwarmId)}`);
+        const rawRes = await apiJson(`/api/swarm/raw?swarm_id=${encodeURIComponent(targetSwarmId)}`);
+        if (gen !== state.snapshotGen || targetSwarmId !== state.selectedSwarmId) {
+          return;
+        }
         state.rawFiles = rawRes.raw || { members: '', board: '', view: '' };
         renderRaw();
       }
     } catch (err) {
+      if (gen !== state.snapshotGen || targetSwarmId !== state.selectedSwarmId) {
+        return;
+      }
       if (!fromPoll) showToast(`刷新蜂群失败: ${err.message}`);
     }
   }
@@ -1639,8 +1655,8 @@
       populateEffortSelect(els.addWorkerEffort, els.addWorkerModel.value || state.presets.default_model, els.addWorkerEffort.value);
       await refreshCurrentSwarm({ force: true });
     } catch (err) {
-      els.gwBadge.textContent = '加载失败';
-      els.gwBadge.className = 'badge badge-err';
+      if (els.gwBadgeText) els.gwBadgeText.textContent = '加载失败';
+      els.gwBadge.className = 'live warn';
       els.gwAlert.textContent = err.message;
       els.gwAlert.classList.remove('hidden');
     }
@@ -2056,8 +2072,8 @@
     try {
       const { changed } = await syncSwarmsList({ autoSwitchNew: true });
       if (
-        state.selectedSwarmId &&
-        (changed || ['overview', 'feed', 'members', 'graph', 'raw'].includes(state.activeTab))
+        changed ||
+        (state.selectedSwarmId && ['overview', 'feed', 'members', 'graph', 'raw'].includes(state.activeTab))
       ) {
         await refreshCurrentSwarm({ fromPoll: true, force: changed });
       }

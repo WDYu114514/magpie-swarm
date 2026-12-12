@@ -30,6 +30,11 @@ const DEFAULT_MAX_BOARD_POSTS = 200;
 const VIEW_MAX_BYTES = 64 * 1024;
 const DEFAULT_MONITOR_INTERVAL_MS = 180_000;
 const STUCK_MS = 10 * 60 * 1000;
+const SLEEP_ARR = new Int32Array(new SharedArrayBuffer(4));
+
+function syncSleepMs(ms) {
+  Atomics.wait(SLEEP_ARR, 0, 0, ms);
+}
 
 export function defaultStateDir() {
   if (process.env.MAGPIE_SWARM_STATE_DIR && process.env.MAGPIE_SWARM_STATE_DIR.trim()) {
@@ -257,35 +262,111 @@ export class SwarmManager extends EventEmitter {
     return board;
   }
 
+  _withSwarmLock(swarmId, fn) {
+    const dir = this._swarmDir(swarmId);
+    fs.mkdirSync(dir, { recursive: true });
+    const lockDir = path.join(dir, '.lock');
+    const deadline = Date.now() + 4000;
+    let acquired = false;
+    while (!acquired) {
+      try {
+        fs.mkdirSync(lockDir);
+        acquired = true;
+      } catch (err) {
+        if (err && err.code === 'EEXIST') {
+          try {
+            const st = fs.statSync(lockDir);
+            if (Date.now() - st.mtimeMs > 5000) {
+              fs.rmSync(lockDir, { recursive: true, force: true });
+              continue;
+            }
+          } catch {
+            // Lock released concurrently
+            continue;
+          }
+          if (Date.now() >= deadline) {
+            break;
+          }
+          syncSleepMs(5);
+        } else {
+          throw err;
+        }
+      }
+    }
+    try {
+      return fn();
+    } finally {
+      if (acquired) {
+        try {
+          fs.rmSync(lockDir, { recursive: true, force: true });
+        } catch {
+          // ignore lock cleanup errors
+        }
+      }
+    }
+  }
+
+  _isMemberKilledOnDisk(swarmId, workerName) {
+    const mem = this.swarms.get(swarmId)?.members?.[workerName];
+    if (mem && (mem.state === 'killed' || mem.killed)) return true;
+    const membersPath = this._membersFile(swarmId);
+    if (!fs.existsSync(membersPath)) return false;
+    try {
+      const meta = JSON.parse(fs.readFileSync(membersPath, 'utf8'));
+      const dm = meta?.members?.[workerName];
+      return Boolean(dm && (dm.state === 'killed' || dm.killed));
+    } catch {
+      return false;
+    }
+  }
+
   _loadSwarm(swarmId) {
     const membersPath = this._membersFile(swarmId);
     const boardPath = this._boardFile(swarmId);
 
     if (this.swarms.has(swarmId)) {
       const cached = this.swarms.get(swarmId);
-      if (!this._hasActiveTurnsForSwarm(swarmId)) {
-        const membersStamp = this._statStamp(membersPath);
-        const boardStamp = this._statStamp(boardPath);
-        if (membersStamp && membersStamp !== cached.membersStamp) {
-          try {
-            const meta = JSON.parse(fs.readFileSync(membersPath, 'utf8'));
-            cached.title = meta.title || cached.title;
-            cached.cwd = meta.cwd || cached.cwd;
-            cached.conversation_id = meta.conversation_id || cached.conversation_id || null;
-            cached.created_at = meta.created_at || cached.created_at;
-            cached.max_board_posts = meta.max_board_posts || DEFAULT_MAX_BOARD_POSTS;
-            cached.channels = Array.isArray(meta.channels) ? meta.channels : channelRegistry(cached.board);
-            cached.members = meta.members || {};
-            cached.membersStamp = membersStamp;
-          } catch {
-            // Keep existing cached snapshot on transient concurrent write
+      const membersStamp = this._statStamp(membersPath);
+      const boardStamp = this._statStamp(boardPath);
+      if (membersStamp && membersStamp !== cached.membersStamp) {
+        try {
+          const meta = JSON.parse(fs.readFileSync(membersPath, 'utf8'));
+          cached.title = meta.title || cached.title;
+          cached.cwd = meta.cwd || cached.cwd;
+          cached.conversation_id = meta.conversation_id || cached.conversation_id || null;
+          cached.created_at = meta.created_at || cached.created_at;
+          cached.max_board_posts = meta.max_board_posts || DEFAULT_MAX_BOARD_POSTS;
+          cached.channels = Array.isArray(meta.channels) ? meta.channels : channelRegistry(cached.board);
+          const diskMembers = meta.members || {};
+          for (const [mName, dm] of Object.entries(diskMembers)) {
+            const turnKey = `${swarmId}:${mName}`;
+            if (!this.runningTurns.has(turnKey)) {
+              cached.members[mName] = dm;
+            } else if (dm && (dm.state === 'killed' || dm.killed)) {
+              cached.members[mName].state = 'killed';
+              cached.members[mName].killed = true;
+              const ctrl = this.activeControllers.get(turnKey);
+              if (ctrl && !ctrl.signal.aborted) {
+                ctrl.abort(new Error('Worker killed remotely'));
+              }
+            }
           }
+          for (const mName of Object.keys(cached.members)) {
+            if (!Object.prototype.hasOwnProperty.call(diskMembers, mName) && !this.runningTurns.has(`${swarmId}:${mName}`)) {
+              delete cached.members[mName];
+            }
+          }
+          cached.membersStamp = membersStamp;
+        } catch {
+          // Keep existing cached snapshot on transient concurrent write
         }
-        if (boardStamp && boardStamp !== cached.boardStamp) {
-          cached.board = this._readBoardFromDisk(boardPath);
+      }
+      if (boardStamp && boardStamp !== cached.boardStamp) {
+        cached.board = this._readBoardFromDisk(boardPath);
+        if (!Array.isArray(cached.channels) || cached.channels.length === 0) {
           cached.channels = channelRegistry(cached.board);
-          cached.boardStamp = boardStamp;
         }
+        cached.boardStamp = boardStamp;
       }
       return cached;
     }
@@ -312,22 +393,61 @@ export class SwarmManager extends EventEmitter {
     return swarm;
   }
 
-  _saveMembers(swarm) {
+  _saveMembers(swarm, { dirtyMembers = null, dirtyMeta = false, allowKill = false } = {}) {
     const dir = this._swarmDir(swarm.id);
     fs.mkdirSync(path.join(dir, 'workers'), { recursive: true });
-    const payload = {
-      id: swarm.id,
-      title: swarm.title,
-      cwd: swarm.cwd,
-      conversation_id: swarm.conversation_id || null,
-      created_at: swarm.created_at,
-      max_board_posts: swarm.max_board_posts,
-      channels: swarm.channels || [],
-      members: swarm.members,
-    };
     const file = this._membersFile(swarm.id);
-    this._writeFileAtomic(file, JSON.stringify(payload, null, 2));
-    swarm.membersStamp = this._statStamp(file);
+    this._withSwarmLock(swarm.id, () => {
+      let diskMeta = null;
+      if (fs.existsSync(file)) {
+        try {
+          diskMeta = JSON.parse(fs.readFileSync(file, 'utf8'));
+        } catch {
+          diskMeta = null;
+        }
+      }
+      if (diskMeta && typeof diskMeta === 'object') {
+        if (!dirtyMeta) {
+          swarm.title = diskMeta.title || swarm.title;
+          if (Array.isArray(diskMeta.channels)) swarm.channels = diskMeta.channels;
+          if (diskMeta.conversation_id !== undefined) swarm.conversation_id = diskMeta.conversation_id;
+        }
+        const diskMembers = diskMeta.members || {};
+        const dirtySet = Array.isArray(dirtyMembers) ? new Set(dirtyMembers) : null;
+        for (const [mName, dm] of Object.entries(diskMembers)) {
+          const local = swarm.members[mName];
+          if (!local) {
+            swarm.members[mName] = dm;
+            continue;
+          }
+          // Never un-kill a tombstone written by another process
+          if ((dm.state === 'killed' || dm.killed) && !(allowKill && dirtySet?.has(mName))) {
+            local.state = 'killed';
+            local.killed = true;
+            local.updated_at = dm.updated_at || local.updated_at;
+            continue;
+          }
+          if (this.runningTurns.has(`${swarm.id}:${mName}`)) {
+            continue;
+          }
+          if (dirtySet && !dirtySet.has(mName)) {
+            swarm.members[mName] = dm;
+          }
+        }
+      }
+      const payload = {
+        id: swarm.id,
+        title: swarm.title,
+        cwd: swarm.cwd,
+        conversation_id: swarm.conversation_id || null,
+        created_at: swarm.created_at,
+        max_board_posts: swarm.max_board_posts,
+        channels: swarm.channels || [],
+        members: swarm.members,
+      };
+      this._writeFileAtomic(file, JSON.stringify(payload, null, 2));
+      swarm.membersStamp = this._statStamp(file);
+    });
   }
 
   _loadWorkerMessages(swarmId, workerName) {
@@ -340,7 +460,7 @@ export class SwarmManager extends EventEmitter {
   _saveWorkerMessages(swarmId, workerName, messages) {
     const file = this._workerMessagesFile(swarmId, workerName);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ messages }, null, 2), 'utf8');
+    this._writeFileAtomic(file, JSON.stringify({ messages }, null, 2));
   }
 
   async _validateModel(model) {
@@ -485,7 +605,7 @@ export class SwarmManager extends EventEmitter {
       boardStamp: this._statStamp(this._boardFile(id)),
     };
     this.swarms.set(id, swarm);
-    this._saveMembers(swarm);
+    this._saveMembers(swarm, { dirtyMeta: true });
     return {
       swarm_id: swarm.id,
       title: swarm.title,
@@ -504,7 +624,7 @@ export class SwarmManager extends EventEmitter {
     const nextTitle = String(title || '').trim();
     if (!nextTitle) throw new Error('title is required');
     swarm.title = nextTitle;
-    this._saveMembers(swarm);
+    this._saveMembers(swarm, { dirtyMeta: true, dirtyMembers: [] });
     this.emit(`swarm:${swarm.id}`, { type: 'title', title: swarm.title });
     return { swarm_id: swarm.id, title: swarm.title };
   }
@@ -555,7 +675,7 @@ export class SwarmManager extends EventEmitter {
         archived: false,
       };
       swarm.channels.push(entry);
-      this._saveMembers(swarm);
+      this._saveMembers(swarm, { dirtyMeta: true, dirtyMembers: [] });
       const post = this._appendBoardPost(swarm, entry.created_by, `Created channel #${chName}${entry.topic ? `: ${entry.topic}` : ''}`, {
         channel: MAIN,
         control: { op: 'create', channel: chName, topic: entry.topic },
@@ -571,7 +691,7 @@ export class SwarmManager extends EventEmitter {
     if (action === 'archive') {
       if (!targetCh.archived) {
         targetCh.archived = true;
-        this._saveMembers(swarm);
+        this._saveMembers(swarm, { dirtyMeta: true, dirtyMembers: [] });
         this._appendBoardPost(swarm, String(from || 'coordinator'), `Archived channel #${chName}`, {
           channel: MAIN,
           control: { op: 'archive', channel: chName },
@@ -611,7 +731,7 @@ export class SwarmManager extends EventEmitter {
         m.channels = updated;
         m.updated_at = nowIso();
       }
-      this._saveMembers(swarm);
+      this._saveMembers(swarm, { dirtyMembers: Object.keys(next) });
       const post = this._appendBoardPost(
         swarm,
         String(from || 'coordinator'),
@@ -628,23 +748,32 @@ export class SwarmManager extends EventEmitter {
   }
 
   _appendBoardPost(swarm, agent, text, { channel = MAIN, control = null } = {}) {
-    const seq = swarm.board.length + 1;
-    const entry = {
-      seq,
-      agent,
-      text: String(text || ''),
-      time: nowIso(),
-    };
-    if (channel && channel !== MAIN) {
-      entry.channel = channel;
-    }
-    if (control) {
-      entry.control = control;
-    }
-    swarm.board.push(entry);
     const boardFile = this._boardFile(swarm.id);
-    fs.appendFileSync(boardFile, JSON.stringify(entry) + '\n', 'utf8');
-    swarm.boardStamp = this._statStamp(boardFile);
+    const entry = this._withSwarmLock(swarm.id, () => {
+      const diskStamp = this._statStamp(boardFile);
+      if (diskStamp && diskStamp !== swarm.boardStamp) {
+        swarm.board = this._readBoardFromDisk(boardFile);
+        swarm.boardStamp = diskStamp;
+      }
+      const prevMaxSeq = swarm.board.length > 0 ? Number(swarm.board[swarm.board.length - 1].seq) || swarm.board.length : 0;
+      const seq = prevMaxSeq + 1;
+      const nextEntry = {
+        seq,
+        agent,
+        text: String(text || ''),
+        time: nowIso(),
+      };
+      if (channel && channel !== MAIN) {
+        nextEntry.channel = channel;
+      }
+      if (control) {
+        nextEntry.control = control;
+      }
+      swarm.board.push(nextEntry);
+      fs.appendFileSync(boardFile, JSON.stringify(nextEntry) + '\n', 'utf8');
+      swarm.boardStamp = this._statStamp(boardFile);
+      return nextEntry;
+    });
     this.emit(`swarm:${swarm.id}`, { type: 'post', post: entry });
     return entry;
   }
@@ -670,7 +799,7 @@ export class SwarmManager extends EventEmitter {
           this._wakeWorkerWithUnread(swarm, member);
         } else if (member.state === 'working') {
           member.pending_wake = true;
-          this._saveMembers(swarm);
+          this._saveMembers(swarm, { dirtyMembers: [member.name] });
         }
         continue;
       }
@@ -719,7 +848,7 @@ export class SwarmManager extends EventEmitter {
         this._wakeWorkerWithUnread(swarm, member);
       } else if (member.state === 'working') {
         member.pending_wake = true;
-        this._saveMembers(swarm);
+        this._saveMembers(swarm, { dirtyMembers: [member.name] });
       }
     }
     return woken;
@@ -762,7 +891,7 @@ export class SwarmManager extends EventEmitter {
     const key = `${swarm.id}:${member.name}`;
     if (this.runningTurns.has(key)) {
       member.pending_wake = true;
-      this._saveMembers(swarm);
+      this._saveMembers(swarm, { dirtyMembers: [member.name] });
       return;
     }
 
@@ -770,7 +899,7 @@ export class SwarmManager extends EventEmitter {
     member.last_error = null;
     member.is_quota_error = false;
     member.updated_at = nowIso();
-    this._saveMembers(swarm);
+    this._saveMembers(swarm, { dirtyMembers: [member.name] });
     this.emit(`swarm:${swarm.id}`, { type: 'worker_state', name: member.name, state: 'working' });
 
     const controller = new AbortController();
@@ -806,7 +935,7 @@ export class SwarmManager extends EventEmitter {
     member.last_read_seq = allUnread[allUnread.length - 1].seq;
     member.pending_wake = false;
     if (relevant.length === 0) {
-      this._saveMembers(swarm);
+      this._saveMembers(swarm, { dirtyMembers: [member.name] });
       return;
     }
 
@@ -933,7 +1062,7 @@ export class SwarmManager extends EventEmitter {
     try {
       let finalReply = '';
       for (let step = 0; step < maxSteps; step++) {
-        if (controller.signal.aborted || member.state === 'killed') {
+        if (controller.signal.aborted || this._isMemberKilledOnDisk(swarm.id, member.name)) {
           return;
         }
 
@@ -946,7 +1075,7 @@ export class SwarmManager extends EventEmitter {
           signal: controller.signal,
         });
 
-        if (controller.signal.aborted || member.state === 'killed') {
+        if (controller.signal.aborted || this._isMemberKilledOnDisk(swarm.id, member.name)) {
           return;
         }
 
@@ -974,7 +1103,7 @@ export class SwarmManager extends EventEmitter {
         member.steps += 1;
         member.updated_at = nowIso();
         this._saveWorkerMessages(swarm.id, member.name, messages);
-        this._saveMembers(swarm);
+        this._saveMembers(swarm, { dirtyMembers: [member.name] });
 
         if (!Array.isArray(msg.tool_calls) || msg.tool_calls.length === 0) {
           finalReply = typeof msg.content === 'string' ? msg.content.trim() : '';
@@ -982,7 +1111,7 @@ export class SwarmManager extends EventEmitter {
         }
 
         for (const call of msg.tool_calls) {
-          if (controller.signal.aborted || member.state === 'killed') return;
+          if (controller.signal.aborted || this._isMemberKilledOnDisk(swarm.id, member.name)) return;
           const fnName = call?.function?.name;
           member.activity = fnName;
           let toolResult;
@@ -1002,24 +1131,33 @@ export class SwarmManager extends EventEmitter {
             content: typeof toolResult === 'string' ? toolResult : JSON.stringify(toolResult),
           });
         }
+        if (controller.signal.aborted || this._isMemberKilledOnDisk(swarm.id, member.name)) return;
         this._saveWorkerMessages(swarm.id, member.name, messages);
-        this._saveMembers(swarm);
+        this._saveMembers(swarm, { dirtyMembers: [member.name] });
 
         if (step === maxSteps - 1) {
           finalReply = '[max_steps reached without final summary]';
         }
       }
 
-      try {
-        const routeInfo = await this.client.getRoute(member.session_id, controller.signal);
-        if (routeInfo && routeInfo.route) {
-          member.route = routeInfo.route;
+      if (!controller.signal.aborted && !this._isMemberKilledOnDisk(swarm.id, member.name)) {
+        try {
+          const routeInfo = await this.client.getRoute(member.session_id, AbortSignal.timeout(4000));
+          if (routeInfo && routeInfo.route) {
+            member.route = routeInfo.route;
+          }
+        } catch {
+          // Non-fatal
         }
-      } catch {
-        // Non-fatal
       }
 
-      if (member.state === 'killed') return;
+      if (controller.signal.aborted || this._isMemberKilledOnDisk(swarm.id, member.name)) {
+        this.runningTurns.delete(key);
+        if (this.activeControllers.get(key) === controller) {
+          this.activeControllers.delete(key);
+        }
+        return;
+      }
 
       this.runningTurns.delete(key);
       if (this.activeControllers.get(key) === controller) {
@@ -1029,7 +1167,7 @@ export class SwarmManager extends EventEmitter {
       member.state = 'waiting';
       member.activity = null;
       member.updated_at = nowIso();
-      this._saveMembers(swarm);
+      this._saveMembers(swarm, { dirtyMembers: [member.name] });
 
       // Narrator never posts to the board
       if (!isNarrator && finalReply && !postedBoardThisTurn && swarm.board.length < swarm.max_board_posts) {
@@ -1060,7 +1198,7 @@ export class SwarmManager extends EventEmitter {
       member.last_error = err?.message || String(err);
       member.is_quota_error = Boolean(err?.isQuotaError);
       member.updated_at = nowIso();
-      this._saveMembers(swarm);
+      this._saveMembers(swarm, { dirtyMembers: [member.name] });
 
       if (!isNarrator && swarm.board.length < swarm.max_board_posts) {
         const tag = member.is_quota_error ? '[quota_error]' : '[error]';
@@ -1246,7 +1384,7 @@ export class SwarmManager extends EventEmitter {
     monitor.steps += 1;
     monitor.last_read_seq = swarm.board.length;
     monitor.updated_at = nowIso();
-    this._saveMembers(swarm);
+    this._saveMembers(swarm, { dirtyMembers: [monitor.name] });
 
     const posted = this.postMessage({
       swarm_id: swarm.id,
@@ -1501,7 +1639,7 @@ export class SwarmManager extends EventEmitter {
 
       if (isMonitor) {
         member.last_read_seq = post.seq;
-        this._saveMembers(swarm);
+        this._saveMembers(swarm, { dirtyMembers: [member.name] });
         this._startMonitorLoop(swarm, member);
       } else if (isNative && this.nativeLauncher) {
         member.last_read_seq = post.seq;
@@ -1518,7 +1656,7 @@ export class SwarmManager extends EventEmitter {
           });
           member.conversation_id = launched?.conversation_id || null;
           member.updated_at = nowIso();
-          this._saveMembers(swarm);
+          this._saveMembers(swarm, { dirtyMembers: [member.name] });
           this._appendBoardPost(
             swarm,
             member.name,
@@ -1529,7 +1667,7 @@ export class SwarmManager extends EventEmitter {
           member.state = 'error';
           member.last_error = launchErr?.message || String(launchErr);
           member.updated_at = nowIso();
-          this._saveMembers(swarm);
+          this._saveMembers(swarm, { dirtyMembers: [member.name] });
           this._appendBoardPost(swarm, member.name, `@coordinator [error] ${member.last_error}`, {
             channel: briefChannel,
           });
@@ -1550,7 +1688,7 @@ export class SwarmManager extends EventEmitter {
           },
         ];
         this._saveWorkerMessages(swarm.id, member.name, initialMessages);
-        this._saveMembers(swarm);
+        this._saveMembers(swarm, { dirtyMembers: [member.name] });
         this._scheduleWorkerTurn(swarm, member, initialMessages);
       } else {
         member.last_read_seq = post.seq;
@@ -1573,7 +1711,7 @@ export class SwarmManager extends EventEmitter {
         }
 
         this._saveWorkerMessages(swarm.id, member.name, initialMessages);
-        this._saveMembers(swarm);
+        this._saveMembers(swarm, { dirtyMembers: [member.name] });
         this._scheduleWorkerTurn(swarm, member, initialMessages);
       }
 
@@ -1634,7 +1772,7 @@ export class SwarmManager extends EventEmitter {
 
     if (member && swarm.members[member]) {
       swarm.members[member].last_read_seq = Math.max(swarm.members[member].last_read_seq || 0, swarm.board.length);
-      this._saveMembers(swarm);
+      this._saveMembers(swarm, { dirtyMembers: [member] });
     }
 
     const chFilter = channel ? String(channel).trim().toLowerCase() : '';
@@ -1877,7 +2015,7 @@ export class SwarmManager extends EventEmitter {
       const newPosts = swarm.board.filter((p) => p.seq > minSeq);
       if (swarm.members.coordinator && swarm.board.length > (swarm.members.coordinator.last_read_seq || 0)) {
         swarm.members.coordinator.last_read_seq = swarm.board.length;
-        this._saveMembers(swarm);
+        this._saveMembers(swarm, { dirtyMembers: ['coordinator'] });
       }
       return {
         swarm_id: swarm.id,
@@ -1939,29 +2077,41 @@ export class SwarmManager extends EventEmitter {
     }
 
     await this._validateModel(model);
-    const previousModel = member.model;
-    const wasError = member.state === 'error';
-
-    member.model = String(model).trim();
-    if (reasoning_effort !== undefined) {
-      member.reasoning_effort = reasoning_effort ? String(reasoning_effort).trim() : null;
+    const freshSwarm = this._loadSwarm(swarm_id);
+    const freshMember = freshSwarm.members[workerName];
+    if (!freshMember) {
+      throw new Error(`Worker not found: ${name}`);
     }
-    member.last_error = null;
-    member.is_quota_error = false;
-    member.updated_at = nowIso();
-    this._saveMembers(swarm);
+    if (freshMember.state === 'killed' || freshMember.killed) {
+      throw new Error(`Cannot change model of killed worker: ${name}`);
+    }
+    if (freshMember.state === 'working') {
+      throw new Error(`Worker "${name}" is currently working; wait until idle or error before switching model`);
+    }
+
+    const previousModel = freshMember.model;
+    const wasError = freshMember.state === 'error';
+
+    freshMember.model = String(model).trim();
+    if (reasoning_effort !== undefined) {
+      freshMember.reasoning_effort = reasoning_effort ? String(reasoning_effort).trim() : null;
+    }
+    freshMember.last_error = null;
+    freshMember.is_quota_error = false;
+    freshMember.updated_at = nowIso();
+    this._saveMembers(freshSwarm, { dirtyMembers: [freshMember.name] });
 
     let resumed = false;
-    if (resume && (wasError || member.pending_wake)) {
-      const messages = this._loadWorkerMessages(swarm.id, member.name);
+    if (resume && (wasError || freshMember.pending_wake)) {
+      const messages = this._loadWorkerMessages(freshSwarm.id, freshMember.name);
       if (wasError && messages.length > 0) {
-        const r = roleOf(member.name, member);
-        const allUnread = swarm.board.filter((p) => p.seq > (member.last_read_seq || 0));
+        const r = roleOf(freshMember.name, freshMember);
+        const allUnread = freshSwarm.board.filter((p) => p.seq > (freshMember.last_read_seq || 0));
         if (allUnread.length > 0) {
           let relevantUnread;
           if (r !== 'narrator') {
-            const { visible } = memberView(member.name, r, member.channels, swarm.board, swarm.channels || []);
-            relevantUnread = swarm.board.filter((p, idx) => p.seq > (member.last_read_seq || 0) && visible[idx] && !controlOf(p));
+            const { visible } = memberView(freshMember.name, r, freshMember.channels, freshSwarm.board, freshSwarm.channels || []);
+            relevantUnread = freshSwarm.board.filter((p, idx) => p.seq > (freshMember.last_read_seq || 0) && visible[idx] && !controlOf(p));
           } else {
             relevantUnread = allUnread.filter((p) => !controlOf(p));
           }
@@ -1971,24 +2121,24 @@ export class SwarmManager extends EventEmitter {
               `Board updates while paused:\n\n${formatBoardPostsForPrompt(relevantUnread, { maxPerPostChars: 1200, maxTotalChars: 4000 })}`,
             );
           }
-          member.last_read_seq = allUnread[allUnread.length - 1].seq;
+          freshMember.last_read_seq = allUnread[allUnread.length - 1].seq;
         }
-        member.pending_wake = false;
-        this._saveWorkerMessages(swarm.id, member.name, messages);
-        this._scheduleWorkerTurn(swarm, member, messages);
+        freshMember.pending_wake = false;
+        this._saveWorkerMessages(freshSwarm.id, freshMember.name, messages);
+        this._scheduleWorkerTurn(freshSwarm, freshMember, messages);
         resumed = true;
-      } else if (member.pending_wake) {
-        this._wakeWorkerWithUnread(swarm, member);
+      } else if (freshMember.pending_wake) {
+        this._wakeWorkerWithUnread(freshSwarm, freshMember);
         resumed = true;
       }
     }
 
     return {
-      swarm_id: swarm.id,
-      name: member.name,
+      swarm_id: freshSwarm.id,
+      name: freshMember.name,
       previous_model: previousModel,
-      model: member.model,
-      reasoning_effort: member.reasoning_effort,
+      model: freshMember.model,
+      reasoning_effort: freshMember.reasoning_effort,
       resumed,
     };
   }
@@ -2051,7 +2201,7 @@ export class SwarmManager extends EventEmitter {
       killed.push({ name: member.name, worktree_removed: worktreeRemoved });
     }
 
-    this._saveMembers(swarm);
+    this._saveMembers(swarm, { dirtyMembers: targets.map((t) => t.name), allowKill: true });
     this.emit(`swarm:${swarm.id}`, { type: 'worker_state', name: target, state: 'killed' });
     return { swarm_id: swarm.id, killed };
   }

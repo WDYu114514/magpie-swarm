@@ -135,17 +135,35 @@ export class McpStdioServer {
     }
 
     if (Array.isArray(msg)) {
+      if (msg.length === 0) {
+        this._sendError(null, -32600, 'Invalid Request');
+        return;
+      }
       for (const item of msg) {
-        this._dispatch(item);
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+          this._sendError(null, -32600, 'Invalid Request');
+          continue;
+        }
+        Promise.resolve(this._dispatch(item)).catch((err) => {
+          const itemId = Object.prototype.hasOwnProperty.call(item, 'id') ? item.id : null;
+          this._sendError(itemId ?? null, -32603, err?.message || 'Internal error');
+        });
       }
     } else if (msg && typeof msg === 'object') {
-      this._dispatch(msg);
+      Promise.resolve(this._dispatch(msg)).catch((err) => {
+        const msgId = Object.prototype.hasOwnProperty.call(msg, 'id') ? msg.id : null;
+        this._sendError(msgId ?? null, -32603, err?.message || 'Internal error');
+      });
     } else {
       this._sendError(null, -32600, 'Invalid Request');
     }
   }
 
   async _dispatch(msg) {
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+      this._sendError(null, -32600, 'Invalid Request');
+      return;
+    }
     const hasId = Object.prototype.hasOwnProperty.call(msg, 'id') && msg.id !== undefined && msg.id !== null;
     const id = msg.id;
     const method = msg.method;

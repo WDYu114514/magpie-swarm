@@ -19,11 +19,11 @@
   const imgCache = new Map();
   let lastSummary = null;
 
-  function loadAvatarImg(key) {
-    if (imgCache.has(key)) return imgCache.get(key);
+  function loadImgSrc(src) {
+    if (imgCache.has(src)) return imgCache.get(src);
     const img = new Image();
-    img.src = `/avatars/${key}-avatar.png`;
-    imgCache.set(key, img);
+    img.src = src;
+    imgCache.set(src, img);
     return img;
   }
 
@@ -111,7 +111,7 @@
     ctx.lineWidth = 2;
     ctx.strokeRect(4, 4, W - 8, H - 8);
 
-    const av = loadAvatarImg(s.mascotKey === 'dizzy' ? 'dizzy' : s.mascotKey);
+    const av = loadImgSrc(`/avatars/${s.mascotKey}.png`);
     if (av.complete && av.naturalWidth > 0) {
       ctx.drawImage(av, 18, 16, 46, 46);
     }
@@ -131,7 +131,7 @@
     // Crew avatars
     s.members.slice(0, 7).forEach((m, i) => {
       const x = 18 + i * 38;
-      const img = loadAvatarImg(m.avatar || 'same');
+      const img = loadImgSrc(`/avatars/${m.avatar || 'same'}-avatar.png`);
       if (img.complete && img.naturalWidth > 0) {
         ctx.drawImage(img, x, 96, 30, 30);
       }

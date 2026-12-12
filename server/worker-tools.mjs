@@ -46,6 +46,49 @@ export function resolveSafePath(workspacePath, targetPath = '.') {
     // Root might not exist in synthetic tests; lexical check already ran
   }
 
+  // Walk every path component from root to candidate to catch dangling or escaping symlinks
+  const rel = path.relative(root, candidate);
+  const parts = rel ? rel.split(path.sep).filter(Boolean) : [];
+  let cur = root;
+  for (const part of parts) {
+    cur = path.join(cur, part);
+    let lst;
+    try {
+      lst = fs.lstatSync(cur);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') continue;
+      throw err;
+    }
+    if (lst.isSymbolicLink()) {
+      let resolvedTarget = null;
+      try {
+        resolvedTarget = fs.realpathSync(cur);
+      } catch {
+        // Dangling symlink: resolve link target lexically and verify its nearest existing ancestor
+        const rawLink = fs.readlinkSync(cur);
+        resolvedTarget = path.isAbsolute(rawLink)
+          ? path.resolve(rawLink)
+          : path.resolve(path.dirname(cur), rawLink);
+      }
+      if (!isInsideRoot(realRoot, resolvedTarget)) {
+        throw new Error(`Resolved symlink escapes workspace boundary: ${targetPath}`);
+      }
+      // Also check nearest existing ancestor of resolvedTarget
+      let anc = resolvedTarget;
+      while (anc && !fs.existsSync(anc)) {
+        const p = path.dirname(anc);
+        if (p === anc) break;
+        anc = p;
+      }
+      if (anc && fs.existsSync(anc)) {
+        const realAnc = fs.realpathSync(anc);
+        if (!isInsideRoot(realRoot, realAnc)) {
+          throw new Error(`Resolved symlink escapes workspace boundary: ${targetPath}`);
+        }
+      }
+    }
+  }
+
   // Verify nearest existing ancestor does not symlink outside workspace
   let probe = candidate;
   while (!fs.existsSync(probe)) {
@@ -583,6 +626,7 @@ export function createWorkerToolkit({
         if (!isReadWrite) throw new Error('write_file is disabled in readonly mode');
         const target = resolveSafePath(workspacePath, args.path);
         fs.mkdirSync(path.dirname(target), { recursive: true });
+        resolveSafePath(workspacePath, args.path);
         const content = String(args.content ?? '');
         fs.writeFileSync(target, content, 'utf8');
         return {

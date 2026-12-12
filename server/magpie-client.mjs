@@ -112,6 +112,7 @@ async function parseSseChatCompletion(res, { model, resetIdleTimer }) {
   let finishReason = null;
   let usage = null;
   let sawEvent = false;
+  let sawDone = false;
   const toolCallsByIndex = new Map();
 
   const processLine = (rawLine) => {
@@ -122,6 +123,7 @@ async function parseSseChatCompletion(res, { model, resetIdleTimer }) {
     if (!dataStr) return;
     if (dataStr === '[DONE]') {
       sawEvent = true;
+      sawDone = true;
       return;
     }
 
@@ -200,6 +202,11 @@ async function parseSseChatCompletion(res, { model, resetIdleTimer }) {
 
   if (!sawEvent) {
     const err = new Error('Upstream closed stream prematurely (empty SSE response)');
+    err.isTransient = true;
+    throw err;
+  }
+  if (!sawDone && !finishReason) {
+    const err = new Error('Upstream closed SSE stream prematurely without [DONE] or finish_reason');
     err.isTransient = true;
     throw err;
   }
